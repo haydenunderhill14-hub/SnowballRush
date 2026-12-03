@@ -158,7 +158,9 @@ function LaunchFX.fuse(cannon: Model): () -> ()
 end
 
 -- Muzzle blast: flash, smoke cloud, snow spray, snow chunks, boom, recoil (see CannonPose).
-function LaunchFX.fire(cannon: Model)
+-- power (optional, ~0.75..1.35) scales the smoke and spray, so a bigger multiplier makes a bigger blast.
+function LaunchFX.fire(cannon: Model, power: number?)
+	local p = power or 1
 	local barrel = cannon:FindFirstChild(Config.partName(cannon, "Barrel"))
 	local muzzle = barrel and barrel:FindFirstChild("Muzzle") :: Attachment?
 	if not muzzle then return end
@@ -177,7 +179,7 @@ function LaunchFX.fire(cannon: Model)
 		EmissionDirection = Enum.NormalId.Front,
 		Rotation = NumberRange.new(0, 360),
 		RotSpeed = NumberRange.new(-60, 60),
-	}):Emit(28)
+	}):Emit(math.floor(28 * p + 0.5))
 	emitter(host, {
 		Texture = SPARK,
 		Color = ColorSequence.new(SNOW),
@@ -189,7 +191,7 @@ function LaunchFX.fire(cannon: Model)
 		SpreadAngle = Vector2.new(22, 22),
 		EmissionDirection = Enum.NormalId.Front,
 		Acceleration = Vector3.new(0, -40, 0),
-	}):Emit(45)
+	}):Emit(math.floor(45 * p + 0.5))
 
 	local flash = Instance.new("PointLight")
 	flash.Color = Color3.fromRGB(255, 230, 190)

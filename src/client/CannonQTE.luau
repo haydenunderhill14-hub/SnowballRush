@@ -183,6 +183,22 @@ local function build()
 	}
 end
 
+
+-- A quick white flash over the whole screen for a perfect press.
+local function flash(gui: ScreenGui)
+	local amount = Config.BonusFeel.PerfectFlash
+	if amount <= 0 then return end
+	local f = Instance.new("Frame")
+	f.Name = "PerfectFlash"
+	f.Size = UDim2.fromScale(1, 1)
+	f.BackgroundColor3 = Color3.new(1, 1, 1)
+	f.BackgroundTransparency = 1 - amount
+	f.BorderSizePixel = 0
+	f.ZIndex = 10
+	f.Parent = gui
+	TweenService:Create(f, TweenInfo.new(0.2, Enum.EasingStyle.Quad), { BackgroundTransparency = 1 }):Play()
+end
+
 -- onNeedle (optional) is called every frame with the bonus and tier under the needle, and once more with the
 -- final result, e.g. to slide the landing ring.
 function CannonQTE.run(timeout: number, startAngle: number, onNeedle: ((number, Config.Tier) -> ())?): (number?, Config.Tier)
@@ -191,6 +207,11 @@ function CannonQTE.run(timeout: number, startAngle: number, onNeedle: ((number, 
 	local t0 = os.clock()
 	local done = false
 	local highlighted = 0
+	local lastBonus = math.huge -- no tick on the first frame
+	local ticker = Instance.new("Sound")
+	ticker.SoundId = Config.Sounds.Tick
+	ticker.Volume = Config.BonusFeel.TickVolume
+	ticker.Parent = ui.Gui
 
 	local function angleAt(t: number): number
 		return Config.needleAngle(startAngle, t - t0)
@@ -223,6 +244,12 @@ function CannonQTE.run(timeout: number, startAngle: number, onNeedle: ((number, 
 		local tier = Config.tierForAngle(angle)
 		local bonus = Config.bonusForAngle(angle)
 		ui.Bonus.Text = Config.bonusText(bonus)
+		if bonus > lastBonus then
+			-- soft tick as the multiplier steps up, higher pitched the bigger it gets
+			ticker.PlaybackSpeed = 0.8 + 0.7 * bonus
+			ticker:Play()
+		end
+		lastBonus = bonus
 		if onNeedle then onNeedle(bonus, tier) end
 		ui.Bonus.TextColor3 = tier.Color
 		ui.PromptScale.Scale = 1 + 0.025 * math.sin((now - t0) * 6)
@@ -242,10 +269,14 @@ function CannonQTE.run(timeout: number, startAngle: number, onNeedle: ((number, 
 		ui.Bonus.Text = Config.bonusText(bonus)
 		if onNeedle then onNeedle(bonus, tier) end
 		ui.Bonus.TextColor3 = tier.Color
-		ui.Result.Text = angle and tier.Label or "TOO SLOW!"
+		ui.Result.Text = if not angle then "TOO SLOW!" elseif bonus >= 1 then string.format("%s x%g", tier.Label, Config.multiplierForBonus(bonus)) else tier.Label
 		ui.Result.TextColor3 = tier.Color
 		ui.Result.Visible = true
-		ui.ResultScale.Scale = 1.4
+		local perfect = angle ~= nil and bonus >= 1
+		ui.ResultScale.Scale = if perfect then 1.9 else 1.4
+		if perfect then
+			flash(ui.Gui)
+		end
 		TweenService:Create(ui.ResultScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 		task.delay(0.55, function()
 			TweenService:Create(ui.Pop, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.In), { Scale = 0 }):Play()

@@ -1,7 +1,7 @@
 -- Shot preview while aiming: a dotted arc for the strongest shot, and three markers on the ground:
--- a faint start mark (+0%), an end mark (the full bonus, +20%), and one glowing ring between them that slides to
+-- a faint start mark (x1), an end mark (the full bonus, x2), and one glowing ring between them that slides to
 -- wherever the current bonus would land. While aiming only the start and end marks show (end glowing); during the timing ring it follows
--- the needle (setBonus) and shows its live %.
+-- the needle (setBonus), shows its live multiplier, and grows and glows as it climbs.
 -- Client-only and approximate (coarser sphere-casts than the server); the server's arc is the real one.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
@@ -340,6 +340,9 @@ function TrajectoryPreview._step(self: Preview, dt: number)
 		-- glowing: the live ring, or the end mark while aiming; the others are small and faint
 		local glow = name == "Live" or (name == "End" and not active)
 		local d = Config.markerSize(distance) * (if glow then 1.1 else MARK_SCALE)
+		if name == "Live" then
+			d *= 1 + Config.BonusFeel.LiveGrow * self.ShownBonus -- grows as the multiplier climbs
+		end
 		ring.Size = Vector3.new(0.4, d, d)
 		local fade = if glow then LIVE_FADE else MARK_FADE
 		local visible = shown[name]
@@ -351,6 +354,11 @@ function TrajectoryPreview._step(self: Preview, dt: number)
 		local outline = self.Outlines[name]
 		local outlineFade = if glow then OUTLINE_FADE else OUTLINE_FAINT
 		local fillFade = if glow then FILL_FADE else FILL_FAINT
+		if name == "Live" then
+			-- the live ring glows harder as the multiplier climbs
+			outlineFade *= 1 - self.ShownBonus
+			fillFade -= 0.2 * self.ShownBonus
+		end
 		outline.OutlineTransparency = outlineFade + (1 - outlineFade) * (1 - visible)
 		outline.FillTransparency = fillFade + (1 - fillFade) * (1 - visible)
 		if name == "Live" then

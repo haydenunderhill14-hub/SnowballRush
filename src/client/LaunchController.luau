@@ -196,7 +196,8 @@ local function onFire(data)
 		if data.Yaw then
 			CannonPose.setAim(cannon, data.Yaw, data.Pitch)
 		end
-		LaunchFX.fire(cannon)
+		local feel = Config.BonusFeel
+		LaunchFX.fire(cannon, feel.BlastAtMin + (feel.BlastAtMax - feel.BlastAtMin) * math.clamp(data.Bonus or 0, 0, 1))
 	end
 	if isMine then
 		clearPreview()
@@ -223,9 +224,13 @@ local function onFire(data)
 
 	if isMine then
 		CameraRig.setRumble(0, 0.15)
-		CameraRig.addTrauma(CAMERA.FireTrauma)
-		CameraRig.kick(CAMERA.FireKick)
-		CameraRig.punchFov(CAMERA.FireFov)
+		-- the blast hits harder the bigger the multiplier (BonusFeel), so x2 feels huge and x1 feels normal
+		local feel = Config.BonusFeel
+		local blast = feel.BlastAtMin + (feel.BlastAtMax - feel.BlastAtMin) * math.clamp(data.Bonus or 0, 0, 1)
+		local kick = CAMERA.FireKick
+		CameraRig.addTrauma(math.min(CAMERA.FireTrauma * blast, 1))
+		CameraRig.kick({ Back = (kick.Back or 0) * blast, Up = (kick.Up or 0) * blast, Pitch = (kick.Pitch or 0) * blast })
+		CameraRig.punchFov(CAMERA.FireFov * blast)
 		-- pin the landing spot for the whole flight, so a far shot never leaves you guessing
 		clearMarker()
 		local tier = Config.Tiers[data.Tier] or Config.Tiers.Ok

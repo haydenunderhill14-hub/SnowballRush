@@ -84,8 +84,8 @@ local LaunchConfig = {
 		Center = 165, -- middle of the Perfect zone
 		FullWithin = 14, -- (was 10) a slightly wider +20% window
 		ZeroAt = 95, -- the outer edges of the Good zones
-		Steps = 20, -- 20 steps: +0% to +20% in 1% steps
-		MaxMultiplier = 1.2, -- launch speed at the full bonus: +20%
+		Steps = 10, -- 10 steps: x1.0 to x2.0 in 0.1 steps (was 20 steps of 1%)
+		MaxMultiplier = 2, -- launch speed at the full bonus: x2 (was 1.2)
 	},
 	-- The needle slows down as it passes the green centre, so the +20% window is easier to react to. It runs at
 	-- SpeedScale of NeedleSpeed within HalfWidth degrees of QTEBonus.Center, easing back to full speed over the
@@ -96,6 +96,14 @@ local LaunchConfig = {
 		SpeedScale = 0.6, -- about 200 degrees per second
 	},
 	Tiers = TIERS,
+	-- How much the launch reacts to the multiplier, so a better press feels better.
+	BonusFeel = {
+		LiveGrow = 0.3, -- the sliding landing ring is up to 30% bigger (and glows more) at x2
+		TickVolume = 0.25, -- soft tick each time the multiplier steps up; its pitch rises with the multiplier
+		BlastAtMin = 0.75, -- camera shake, kick and FOV punch on fire: this much at x1...
+		BlastAtMax = 1.35, -- ...and this much at x2
+		PerfectFlash = 0.35, -- white screen flash on a x2 press (0 = off); fades in about 0.2 s
+	},
 
 	-- Flight
 	BaseLaunchSpeed = 105, -- studs/s before the QTE multiplier
@@ -171,6 +179,7 @@ local LaunchConfig = {
 		Fuse = "rbxassetid://1843583298",
 		Fire = "rbxassetid://138726661215326",
 		Impact = "rbxassetid://9119316414",
+		Tick = "rbxasset://sounds/electronicpingshort.wav", -- built-in; plays as the multiplier ticks up
 	},
 }
 
@@ -225,15 +234,15 @@ function LaunchConfig.bonusForAngle(angle: number): number
 	return math.floor(raw * q.Steps + 0.5) / q.Steps
 end
 
--- Launch speed multiplier for a bonus (0..1): 1 at +0%, MaxMultiplier (1.2 = +20%) at full bonus.
+-- Launch speed multiplier for a bonus (0..1): x1 at none, MaxMultiplier (x2) at full bonus.
 function LaunchConfig.multiplierForBonus(bonus: number): number
 	return 1 + math.clamp(bonus, 0, 1) * (LaunchConfig.QTEBonus.MaxMultiplier - 1)
 end
 
--- The bonus as shown to the player, "+12%". Derived from the multiplier the shot really uses, so the number
+-- The bonus as shown to the player, "x1.6". Derived from the multiplier the shot really uses, so the number
 -- on screen is always the bonus that is applied.
 function LaunchConfig.bonusText(bonus: number): string
-	return string.format("+%d%%", math.floor((LaunchConfig.multiplierForBonus(bonus) - 1) * 100 + 0.5))
+	return string.format("x%.1f", LaunchConfig.multiplierForBonus(bonus))
 end
 
 -- Needle position on the timing ring. The needle runs at NeedleSpeed, slowed near the green centre (QTESlow).
