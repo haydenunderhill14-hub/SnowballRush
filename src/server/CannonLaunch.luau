@@ -19,6 +19,7 @@ type Session = {
 	Yaw: number,
 	Pitch: number,
 	LastAimAt: number,
+	Ring: { Start: number, At: number }?, -- needle start angle and when the timing ring appears (server clock)
 }
 
 local CannonLaunch = {}
@@ -169,11 +170,15 @@ local function light(player: Player, session: Session)
 	if session.State ~= "Aiming" then return end
 	session.State = "Loading"
 	session.BeganAt = os.clock()
+	-- The server picks where the needle starts and when the ring appears, so the client can't choose its timing.
+	local startAngle = math.random(0, 40)
+	session.Ring = { Start = startAngle, At = session.BeganAt + Config.FuseLeadTime }
 	Remotes.CannonFX:FireAllClients("Fuse", { Player = player, Yaw = session.Yaw, Pitch = session.Pitch })
 	Remotes.LaunchFuse:FireClient(player, {
 		Token = session.Token,
 		FuseLeadTime = Config.FuseLeadTime,
 		Timeout = Config.QTETimeout,
+		StartAngle = startAngle,
 	})
 
 	-- Nobody clicked: fire anyway with the smallest bonus.
@@ -236,13 +241,27 @@ Remotes.LaunchAim.OnServerEvent:Connect(function(player, token, yaw, pitch, lock
 	end
 end)
 
+-- Smallest difference between two angles in degrees (0..180).
+local function angleGap(a: number, b: number): number
+	return math.abs(((a - b + 180) % 360) - 180)
+end
+
 Remotes.LaunchResult.OnServerEvent:Connect(function(player, token, angle)
 	local session = sessions[player]
 	if not session or session.State ~= "Loading" or session.Token ~= token then return end
 	if not isFiniteNumber(angle) then return end
-	-- the ring is not even on screen before the fuse lead time
-	if os.clock() - session.BeganAt < Config.FuseLeadTime * 0.5 then return end
-	fire(player, angle)
+	local ring = session.Ring
+	if not ring then return end
+	local now = os.clock()
+	-- the ring can't be on screen before it appears on the server's clock
+	if now < ring.At then return end
+	-- Where the needle should be if the press happened now, minus the player's ping (the press reached us late).
+	local ping = player:GetNetworkPing()
+	local expected = (ring.Start + Config.NeedleSpeed * math.max(0, now - ring.At - ping)) % 360
+	-- Trust the client's angle only when it's close to that estimate (ping jitter); otherwise use the estimate.
+	-- So a fabricated Perfect can only be a few degrees from the real timing.
+	local accepted = if angleGap(angle, expected) <= Config.QTEMaxDriftDeg then angle % 360 else expected
+	fire(player, accepted)
 end)
 
 SnowballRun.onEnded(function(player)

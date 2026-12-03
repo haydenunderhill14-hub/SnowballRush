@@ -63,6 +63,7 @@ local LaunchConfig = {
 	-- Quick-time event
 	NeedleSpeed = 330, -- degrees per second
 	QTETimeout = 6, -- auto-fire with the lowest bonus after this
+	QTEMaxDriftDeg = 25, -- the server accepts the player's needle angle only this close to its own timing estimate
 	-- Ring segments, clockwise from the top (degrees). Anything not listed is Ok. The tiers only name and colour
 	-- the result (OK / GOOD / GREAT / PERFECT); the bonus itself is smooth, see QTEBonus.
 	QTEZones = {

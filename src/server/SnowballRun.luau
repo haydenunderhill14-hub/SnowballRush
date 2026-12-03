@@ -189,15 +189,19 @@ Remotes.RequestReset.OnServerEvent:Connect(function(player)
 	end
 end)
 
+-- Drops a run that's cancelled outright (respawn, leaving). The client is told the run ended so it can release
+-- the scripted camera. A run already ending keeps its own cleanup, which fires RunEnded and runs the callbacks.
 local function cleanup(player: Player)
 	local run = runs[player]
-	if run then
-		run.Ball:Destroy()
-		player.ReplicationFocus = nil
-		runs[player] = nil
-		for _, callback in endedCallbacks do
-			task.spawn(callback, player)
-		end
+	if not run or run.State == "Ending" then return end
+	run.Ball:Destroy()
+	player.ReplicationFocus = nil
+	runs[player] = nil
+	if player.Parent then
+		Remotes.RunEnded:FireClient(player, { Reason = "Cancelled", Distance = 0 })
+	end
+	for _, callback in endedCallbacks do
+		task.spawn(callback, player)
 	end
 end
 

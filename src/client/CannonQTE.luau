@@ -185,11 +185,10 @@ end
 
 -- onNeedle (optional) is called every frame with the bonus and tier under the needle, and once more with the
 -- final result, e.g. to slide the landing ring.
-function CannonQTE.run(timeout: number, onNeedle: ((number, Config.Tier) -> ())?): (number?, Config.Tier)
+function CannonQTE.run(timeout: number, startAngle: number, onNeedle: ((number, Config.Tier) -> ())?): (number?, Config.Tier)
 	local ui = build()
 	local thread = coroutine.running()
 	local t0 = os.clock()
-	local startAngle = math.random(0, 40)
 	local done = false
 	local highlighted = 0
 

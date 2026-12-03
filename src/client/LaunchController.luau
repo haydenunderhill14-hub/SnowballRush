@@ -317,7 +317,7 @@ local function onLaunchFuse(data)
 	end
 	task.wait(data.FuseLeadTime)
 	CameraRig.setRumble(CAMERA.FuseRumble, data.Timeout) -- builds slowly while the fuse burns down
-	local angle = CannonQTE.run(data.Timeout, function(bonus, tier)
+	local angle = CannonQTE.run(data.Timeout, data.StartAngle, function(bonus, tier)
 		if preview then preview:setBonus(bonus, tier.Color) end -- slide the landing ring with the needle
 	end)
 	if angle then
