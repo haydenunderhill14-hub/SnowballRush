@@ -17,9 +17,10 @@ function LaunchTrajectory.findLanding(
 	gravity: Vector3,
 	radius: number,
 	params: RaycastParams,
-	maxTime: number
+	maxTime: number,
+	stepSize: number? -- seconds per sphere-cast; coarser is cheaper (the aim preview uses 1/15)
 ): (number, Vector3, Vector3)
-	local step = 1 / 60
+	local step = stepSize or 1 / 60
 	local t = 0
 	local prev = origin
 	while t < maxTime do

@@ -3,9 +3,11 @@ local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
 
 local NAMES = {
-	"LaunchBegin", -- server -> owner: start the QTE
+	"LaunchBegin", -- server -> owner: you're at the cannon, start aiming
+	"LaunchAim", -- owner -> server: current aim (yaw, pitch) and whether it's locked in
+	"LaunchFuse", -- server -> owner: fuse is lit, start the QTE
 	"LaunchResult", -- owner -> server: needle angle when clicked
-	"CannonFX", -- server -> all: "Fuse" / "Fire" events for effects
+	"CannonFX", -- server -> all: "Aim" / "Fuse" / "Fire" events for effects
 	"RunEnded", -- server -> owner: run over, distance
 	"RequestReset", -- owner -> server: end my run now
 }

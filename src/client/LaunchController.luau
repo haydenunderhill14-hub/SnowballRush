@@ -1,5 +1,6 @@
 -- Glues the launch sequence together on the client:
--- LaunchBegin -> cannon framing + QTE -> Fire (blast, chase cam, arc) -> Impact -> rolling control -> RunEnded.
+-- LaunchBegin -> aim (cannon turns, arc preview) -> LaunchFuse -> QTE -> Fire (blast, chase cam, arc)
+-- -> Impact -> rolling control -> RunEnded.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -10,18 +11,53 @@ local Config = require(ReplicatedStorage.Shared.LaunchConfig)
 local Remotes = require(ReplicatedStorage.Shared.Remotes)
 local LaunchTrajectory = require(ReplicatedStorage.Shared.LaunchTrajectory)
 local CameraRig = require(script.Parent.CameraRig)
+local CannonAimer = require(script.Parent.CannonAimer)
+local CannonPose = require(script.Parent.CannonPose)
 local CannonQTE = require(script.Parent.CannonQTE)
+local LandingMarker = require(script.Parent.LandingMarker)
 local LaunchFX = require(script.Parent.LaunchFX)
+local ScoutView = require(script.Parent.ScoutView)
+local TrajectoryPreview = require(script.Parent.TrajectoryPreview)
 
 local LaunchController = {}
+
+local CAMERA = Config.Camera
 
 local player = Players.LocalPlayer
 local fuses: { [Player]: () -> () } = {}
 local rollConn: RBXScriptConnection? = nil
 local controls: any = nil
+local aiming: CannonAimer.Handle? = nil
+local preview: TrajectoryPreview.Preview? = nil
+local scout: ScoutView.Handle? = nil
+local marker: LandingMarker.Handle? = nil
 
 local function getCannon(): Model?
-	return workspace:FindFirstChild(Config.CannonName) :: Model?
+	return Config.findCannon()
+end
+
+-- Ends everything that belongs to standing at the cannon: arc preview and the aim / look camera.
+local function clearPreview()
+	if scout then
+		scout.stop()
+		scout = nil
+	end
+	if preview then
+		preview:destroy()
+		preview = nil
+	end
+end
+
+local function clearMarker()
+	if marker then
+		marker.stop()
+		marker = nil
+	end
+end
+
+local function smoothstep(a: number, b: number, x: number): number
+	local t = math.clamp((x - a) / (b - a), 0, 1)
+	return t * t * (3 - 2 * t)
 end
 
 -- Sideways input in -1..1. Uses Roblox's PlayerModule (covers the mobile thumbstick) when the game has it,
@@ -119,11 +155,25 @@ local function startRolling(ball: BasePart)
 		if ball.Anchored then return end -- still waiting for the server hand-off
 		local v = ball.AssemblyLinearVelocity
 		local steer = getSteer()
-		if math.abs(steer) > 0.05 then
-			local right = workspace.CurrentCamera.CFrame.RightVector * Vector3.new(1, 0, 1)
-			if right.Magnitude > 0.01 then
-				v += right.Unit * steer * Config.SteerAcceleration * dt
+		local right = workspace.CurrentCamera.CFrame.RightVector * Vector3.new(1, 0, 1)
+		if right.Magnitude > 0.01 then
+			-- split into sideways (along the camera's right) and everything else; only the sideways part changes
+			right = right.Unit
+			local side = v:Dot(right)
+			local forward = (v - right * side).Magnitude
+			local target, rate
+			if math.abs(steer) > 0.05 then
+				local reach = math.min(Config.SteerSpeed + forward * Config.SteerSpeedPerForward, Config.SteerSpeedMax)
+				target = steer * reach
+				rate = Config.SteerResponse
+				if target * side < 0 then
+					rate *= Config.SteerReverseBoost -- turning back the other way
+				end
+			else
+				target, rate = 0, Config.SteerRelease
 			end
+			local newSide = side + (target - side) * (1 - math.exp(-rate * dt))
+			v += right * (newSide - side)
 		end
 		if v.Magnitude > Config.RollMaxSpeed then
 			v = v.Unit * (v.Magnitude + (Config.RollMaxSpeed - v.Magnitude) * math.min(1, 4 * dt))
@@ -140,11 +190,18 @@ local function onFire(data)
 		stop()
 		fuses[shooter] = nil
 	end
+	local isMine = shooter == player
 	if cannon then
+		-- everyone ends up with the barrel exactly where the server fired it
+		if data.Yaw then
+			CannonPose.setAim(cannon, data.Yaw, data.Pitch)
+		end
 		LaunchFX.fire(cannon)
 	end
+	if isMine then
+		clearPreview()
+	end
 
-	local isMine = shooter == player
 	local ball: BasePart? = data.Ball
 	local landed = false
 	local radius = Config.BallStartSize / 2
@@ -165,8 +222,15 @@ local function onFire(data)
 	spinAxis = spinAxis.Magnitude > 0.01 and spinAxis.Unit or Vector3.xAxis
 
 	if isMine then
-		CameraRig.shake(2.8, 0.5)
-		CameraRig.punchFov(16)
+		CameraRig.setRumble(0, 0.15)
+		CameraRig.addTrauma(CAMERA.FireTrauma)
+		CameraRig.kick(CAMERA.FireKick)
+		CameraRig.punchFov(CAMERA.FireFov)
+		-- pin the landing spot for the whole flight, so a far shot never leaves you guessing
+		clearMarker()
+		local tier = Config.Tiers[data.Tier] or Config.Tiers.Ok
+		local flat = (data.LandPosition - data.Origin) * Vector3.new(1, 0, 1)
+		marker = LandingMarker.show(data.LandPosition, data.LandNormal, radius, tier.Color, math.floor(flat.Magnitude))
 		local lastPos: Vector3 = data.Origin
 		CameraRig.follow(function()
 			if ball and ball.Parent then
@@ -175,17 +239,31 @@ local function onFire(data)
 			return lastPos
 		end, function()
 			return ball and ball.Parent and ball.Size.X / 2 or radius
-		end, data.Velocity)
+		end, data.Velocity, function()
+			-- as the ball comes down, turn the chase cam partway toward where it will land
+			-- then, after landing, ease back to looking straight ahead (no snap)
+			local t = workspace:GetServerTimeNow() - data.LaunchTime
+			local progress = t / data.FlightTime
+			local weight = 0.6 * smoothstep(0.25, 0.8, progress) * (1 - smoothstep(0, 0.8, t - data.FlightTime))
+			if weight <= 0 then return nil, 0 end
+			return data.LandPosition, weight
+		end)
 	end
 
 	-- Animate the arc locally (the server holds the ball anchored until it lands).
+	-- This event arrives a little after the server fired, so the ball would start partway along the arc.
+	-- Instead it leaves the muzzle and eases into server time over CatchUpTime: same landing, no jump.
+	local received = os.clock()
+	local behind = math.max(0, workspace:GetServerTimeNow() - data.LaunchTime)
 	local flightConn: RBXScriptConnection
 	flightConn = RunService.RenderStepped:Connect(function()
 		local t = workspace:GetServerTimeNow() - data.LaunchTime
+		local ease = math.clamp(1 - (os.clock() - received) / CAMERA.CatchUpTime, 0, 1)
+		local shownT = math.max(t - behind * ease * ease, 0)
 		if t < data.FlightTime then
 			if ball and ball.Parent then
-				local pos = LaunchTrajectory.positionAt(data.Origin, data.Velocity, data.Gravity, math.max(t, 0))
-				ball.CFrame = CFrame.new(pos) * CFrame.fromAxisAngle(spinAxis, -t * 9)
+				local pos = LaunchTrajectory.positionAt(data.Origin, data.Velocity, data.Gravity, shownT)
+				ball.CFrame = CFrame.new(pos) * CFrame.fromAxisAngle(spinAxis, -shownT * 9)
 			end
 			return
 		end
@@ -197,40 +275,59 @@ local function onFire(data)
 		end
 		LaunchFX.impact(data.LandPosition - data.LandNormal * radius, data.LandNormal, radius * 2)
 		if isMine then
-			CameraRig.shake(5.5, 0.7)
-			CameraRig.punchFov(-8)
+			clearMarker()
+			CameraRig.addTrauma(CAMERA.LandTrauma)
+			CameraRig.kick(CAMERA.LandKick)
+			-- the flight heading follows the cannon's aim; once rolling, the chase cam faces straight downhill
+			CameraRig.setFollowForward(Config.Downhill)
+			CameraRig.punchFov(CAMERA.LandFov)
 			if ball then
 				startRolling(ball)
 			end
 		else
 			-- other players' slams are felt a little if they are close
 			local cam = workspace.CurrentCamera
-			if (cam.CFrame.Position - data.LandPosition).Magnitude < 120 and CameraRig then
-				CameraRig.shake(1, 0.3)
+			if (cam.CFrame.Position - data.LandPosition).Magnitude < 120 then
+				CameraRig.addTrauma(CAMERA.OtherLandTrauma)
 			end
 		end
 	end)
 end
 
+-- At the cannon: aim it (CannonAimer drives the cannon, the arc preview and the camera).
 local function onLaunchBegin(data)
 	local cannon = getCannon()
 	if not cannon then return end
 	CameraRig.takeOver()
-	-- Frame the cannon from behind the opposite shoulder, looking down the slope.
-	local pivot = cannon:GetPivot()
-	local camPos = pivot:PointToWorldSpace(Vector3.new(-9, 8.5, -15))
-	local focus = pivot:PointToWorldSpace(Vector3.new(2, 4, 30))
-	CameraRig.shot(CFrame.lookAt(camPos, focus), 6)
+	if aiming then aiming.stop() end
+	clearPreview()
+	local newPreview = TrajectoryPreview.new(cannon, data.Rig)
+	preview = newPreview
+	local newAiming = CannonAimer.start(cannon, data, newPreview)
+	aiming = newAiming
+	-- the camera follows the aim, or flies over the landing rings while "look" is held (until the shot)
+	scout = ScoutView.start(newAiming.cameraShot, newPreview)
+end
 
+-- Aim locked (by us or the server's timeout): fuse burns, then the timing ring sets the power.
+local function onLaunchFuse(data)
+	if aiming then
+		aiming.stop()
+		aiming = nil
+	end
 	task.wait(data.FuseLeadTime)
-	CameraRig.shake(0.6, data.Timeout) -- low rumble while the fuse burns
-	local angle = CannonQTE.run(data.Timeout)
+	CameraRig.setRumble(CAMERA.FuseRumble, data.Timeout) -- builds slowly while the fuse burns down
+	local angle = CannonQTE.run(data.Timeout, function(bonus, tier)
+		if preview then preview:setBonus(bonus, tier.Color) end -- slide the landing ring with the needle
+	end)
 	if angle then
 		Remotes.LaunchResult:FireServer(data.Token, angle)
 	end
 end
 
 local function onRunEnded(data)
+	clearPreview()
+	clearMarker()
 	if rollConn then
 		rollConn:Disconnect()
 		rollConn = nil
@@ -245,11 +342,19 @@ end
 
 function LaunchController.start()
 	Remotes.LaunchBegin.OnClientEvent:Connect(onLaunchBegin)
+	Remotes.LaunchFuse.OnClientEvent:Connect(onLaunchFuse)
 	Remotes.RunEnded.OnClientEvent:Connect(onRunEnded)
 	Remotes.CannonFX.OnClientEvent:Connect(function(kind: string, data)
-		if kind == "Fuse" then
+		if kind == "Aim" then
+			-- someone else turning the cannon (our own aim is posed locally while we aim)
+			local cannon = getCannon()
+			if cannon and not (data.Player == player and aiming) then
+				CannonPose.setAim(cannon, data.Yaw, data.Pitch)
+			end
+		elseif kind == "Fuse" then
 			local cannon = getCannon()
 			if cannon then
+				CannonPose.setAim(cannon, data.Yaw or 0, data.Pitch or 0)
 				if fuses[data.Player] then fuses[data.Player]() end
 				fuses[data.Player] = LaunchFX.fuse(cannon)
 			end

@@ -4,23 +4,29 @@
 export type Tier = {
 	Name: string,
 	Label: string,
-	Multiplier: number,
 	Color: Color3,
 }
 
 local TIERS: { [string]: Tier } = {
-	Perfect = { Name = "Perfect", Label = "PERFECT!", Multiplier = 2.0, Color = Color3.fromRGB(70, 220, 110) },
-	Great = { Name = "Great", Label = "GREAT!", Multiplier = 1.5, Color = Color3.fromRGB(255, 215, 60) },
-	Good = { Name = "Good", Label = "GOOD", Multiplier = 1.25, Color = Color3.fromRGB(255, 145, 50) },
-	Ok = { Name = "Ok", Label = "OK", Multiplier = 1.0, Color = Color3.fromRGB(235, 70, 60) },
+	Perfect = { Name = "Perfect", Label = "PERFECT!", Color = Color3.fromRGB(70, 220, 110) },
+	Great = { Name = "Great", Label = "GREAT!", Color = Color3.fromRGB(255, 215, 60) },
+	Good = { Name = "Good", Label = "GOOD", Color = Color3.fromRGB(255, 145, 50) },
+	Ok = { Name = "Ok", Label = "OK", Color = Color3.fromRGB(235, 70, 60) },
 }
 
 local LaunchConfig = {
-	-- Cannon (Workspace model, not synced by Rojo)
-	CannonName = "SnowballCannon",
-	BarrelName = "SnowballCannon_Barrel",
-	MuzzleName = "SnowballCannon_MuzzleSnow", -- child of the barrel, marks the bore end
-	LaunchPitchDeg = 30, -- barrel elevation; launch direction follows it
+	-- Cannon (Workspace model, not synced by Rojo). The first of these found in Workspace is used.
+	-- Its parts are named "<CannonName>_Barrel", "_Axle", and "_MuzzleSnow" (a child of the barrel at the bore end).
+	CannonNames = { "SnowballCannon", "GiantSnowballCannon" },
+	-- Per-cannon overrides of any top-level number below (a bigger cannon needs a bigger trigger and stand-off).
+	CannonProfiles = {
+		GiantSnowballCannon = {
+			TriggerRadius = 17,
+			StandOffset = Vector3.new(15, 0, -6),
+			RecoilKick = 3,
+		},
+	} :: { [string]: { [string]: any } },
+	LaunchPitchDeg = 30, -- barrel elevation at rest; launch direction follows it
 	MuzzleForward = 2.5, -- ball spawns this far past the muzzle snow
 	FuseBack = 8.3, -- fuse sits this far back along the barrel from the muzzle...
 	FuseUp = 1.45, -- ...and this far above the barrel axis
@@ -30,17 +36,50 @@ local LaunchConfig = {
 	RetriggerCooldown = 3, -- seconds after a run before the cannon reacts to you again
 	StandOffset = Vector3.new(6.5, 0, -4), -- beside the cannon, in cannon space (+X side, -Z behind)
 	FuseLeadTime = 0.7, -- fuse burns this long before the ring appears
+	FuseRushTime = 0.15, -- on fire, the unburnt rest of a CannonFuse burns down this fast
+	FuseRegrowDelay = 2.5, -- seconds after firing before the fuse regrows for the next shot
+	RecoilKick = 2.2, -- studs the cannon slides back when it fires
+	RecoilPitchDeg = 6, -- and how far the muzzle jumps up
+
+	-- Aiming, before the fuse is lit. Offsets from the barrel's rest pose, in degrees.
+	-- The server clamps whatever the client reports to these ranges.
+	Aim = {
+		-- Left/right only for now, so it stays simple for young players. Straight ahead is always a good shot.
+		YawRange = 12, -- the most any cannon turns left or right; each cannon is also limited by the slope
+		EdgeMargin = 24, -- even a Perfect shot lands at least this far (plus the ball's radius) inside the walls
+		SoftStop = 3, -- degrees before a turn limit where turning slows down, so the stop feels soft
+		-- Tilt is off (both 0). Kept in the code for a later cannon upgrade: e.g. PitchMin = -8, PitchMax = 10.
+		PitchMin = 0, -- lower the barrel this far...
+		PitchMax = 0, -- ...or raise it this far (rest elevation is LaunchPitchDeg)
+		YawSpeed = 16, -- degrees per second with a key held / stick fully over
+		PitchSpeed = 12,
+		DragSensitivity = 0.1, -- degrees per pixel when dragging with the mouse or a finger
+		InputSmoothing = 10, -- higher = held keys reach full speed sooner (lower = finer taps)
+		PoseSmoothing = 14, -- higher = the barrel catches up with the aim sooner
+		Timeout = 10, -- seconds to aim before the fuse lights on its own (straight, if the player didn't turn)
+		SendRate = 10, -- aim updates per second sent to the server, so others see your cannon turn
+	},
 
 	-- Quick-time event
 	NeedleSpeed = 330, -- degrees per second
 	QTETimeout = 6, -- auto-fire with the lowest bonus after this
-	-- Ring segments, clockwise from the top (degrees). Anything not listed is Ok.
+	-- Ring segments, clockwise from the top (degrees). Anything not listed is Ok. The tiers only name and colour
+	-- the result (OK / GOOD / GREAT / PERFECT); the bonus itself is smooth, see QTEBonus.
 	QTEZones = {
 		{ From = 70, To = 110, Tier = "Good" },
 		{ From = 110, To = 140, Tier = "Great" },
 		{ From = 140, To = 190, Tier = "Perfect" },
 		{ From = 190, To = 220, Tier = "Great" },
 		{ From = 220, To = 260, Tier = "Good" },
+	},
+	-- The bonus grows the closer the needle stops to the centre of the green zone, in small steps:
+	-- full bonus within FullWithin degrees of Center, falling evenly to none at ZeroAt degrees away.
+	QTEBonus = {
+		Center = 165, -- middle of the Perfect zone
+		FullWithin = 10,
+		ZeroAt = 95, -- the outer edges of the Good zones
+		Steps = 20, -- 20 steps: +0% to +20% in 1% steps
+		MaxMultiplier = 1.2, -- launch speed at the full bonus: +20%
 	},
 	Tiers = TIERS,
 
@@ -58,8 +97,17 @@ local LaunchConfig = {
 	BallElasticity = 0.05,
 
 	-- Rolling
+	Downhill = Vector3.new(0, 0, 1), -- the slope runs along +Z; the chase cam faces this way once the ball lands
 	RollMaxSpeed = 140, -- caps physics speed so runs last long enough to steer
-	SteerAcceleration = 110, -- studs/s^2 sideways
+	-- Steering sets a target sideways speed and eases the ball toward it, instead of pushing slowly against
+	-- its momentum, so it answers quickly and stops drifting when you let go. Downhill speed and the ball's
+	-- mass are untouched, so hits keep their weight.
+	SteerSpeed = 34, -- sideways studs/s at full input on a slow ball...
+	SteerSpeedPerForward = 0.25, -- ...plus this share of the downhill speed, so fast balls can still dodge
+	SteerSpeedMax = 62,
+	SteerResponse = 7, -- how fast sideways speed reaches the target (per second; higher = snappier)
+	SteerReverseBoost = 1.6, -- extra response when steering against the current drift
+	SteerRelease = 2.5, -- how fast sideways drift dies down with no input (0 = keeps sliding)
 	StallSpeed = 3,
 	StallTime = 2.5,
 	KillY = -60,
@@ -67,12 +115,73 @@ local LaunchConfig = {
 	MaxRunTime = 120,
 	EndFadeTime = 1.2, -- seconds between the run ending and the respawn
 
+	-- Camera feel. Shake works on "trauma" from 0 to 1: hits add trauma, it drains steadily, and the visible
+	-- shake is trauma squared, so light hits stay subtle and stacked hits never pass the caps below.
+	-- Landing markers on the ground: they grow with camera distance so they stay readable zoomed out, and shrink
+	-- as the camera gets close so they never fill the screen. Diameter = distance * SizePerDistance, kept
+	-- between MinSize and MaxSize (studs). An outline shows them through walls and objects.
+	Markers = {
+		SizePerDistance = 0.075,
+		MinSize = 4.5, -- a bit under the ball (6), so a close ring is a precise aim point
+		MaxSize = 60,
+	},
+
+	Camera = {
+		ShakeMaxOffset = 1.1, -- studs of sway at full trauma
+		ShakeMaxAngle = 3.2, -- degrees of tilt at full trauma
+		ShakeFrequency = 10, -- lower = slow rolling sway, higher = buzzy
+		ShakeDecay = 1.3, -- trauma drained per second
+		ShakeAttack = 30, -- how fast shake eases in, so a hit never jumps in a single frame
+		FovSmoothing = 12, -- how fast the field of view eases toward a kick
+		FovDecay = 3.5, -- how fast a kick wears off
+		MaxFovKick = 12,
+		FireTrauma = 0.65,
+		FireFov = 9,
+		LandTrauma = 0.8,
+		LandFov = -5,
+		OtherLandTrauma = 0.25, -- someone else's slam nearby
+		-- Impact kick: one smooth push of the whole camera that springs back with a small bounce. It gives a hit
+		-- its weight without the jitter of more shake. Offsets are in studs (camera space), pitch in degrees.
+		KickFrequency = 7, -- how fast it springs back (Hz)
+		KickDamping = 0.55, -- 1 = no bounce, lower = more bounce
+		FireKick = { Back = 1.6, Up = 0.3, Pitch = 2.5 }, -- the camera jolts back and tips up with the blast
+		LandKick = { Back = 0, Up = -1.8, Pitch = -3 }, -- it drops and nods down with the slam
+		FuseRumble = 0.3, -- builds up to this while the timing ring is up
+		CatchUpTime = 0.3, -- the ball eases out of the muzzle to hide network delay instead of jumping ahead
+	},
+
 	Sounds = {
 		Fuse = "rbxassetid://1843583298",
 		Fire = "rbxassetid://138726661215326",
 		Impact = "rbxassetid://9119316414",
 	},
 }
+
+-- The cannon model in Workspace, or nil if none is there (yet).
+function LaunchConfig.findCannon(): Model?
+	for _, name in LaunchConfig.CannonNames do
+		local model = workspace:FindFirstChild(name)
+		if model and model:IsA("Model") then
+			return model
+		end
+	end
+	return nil
+end
+
+-- Name of one of a cannon's parts, e.g. partName(cannon, "Barrel") -> "GiantSnowballCannon_Barrel".
+function LaunchConfig.partName(cannon: Model, suffix: string): string
+	return cannon.Name .. "_" .. suffix
+end
+
+-- A tuning value for this cannon: its profile's override if it has one, else the default above.
+function LaunchConfig.cannonSetting(cannon: Model, key: string): any
+	local profile = LaunchConfig.CannonProfiles[cannon.Name]
+	local value = profile and profile[key]
+	if value ~= nil then
+		return value
+	end
+	return (LaunchConfig :: any)[key]
+end
 
 -- Which tier a needle angle (degrees) lands in.
 function LaunchConfig.tierForAngle(angle: number): Tier
@@ -83,6 +192,31 @@ function LaunchConfig.tierForAngle(angle: number): Tier
 		end
 	end
 	return TIERS.Ok
+end
+
+-- Diameter for a ground marker seen from `distance` studs away (see LaunchConfig.Markers).
+function LaunchConfig.markerSize(distance: number): number
+	local m = LaunchConfig.Markers
+	return math.clamp(distance * m.SizePerDistance, m.MinSize, m.MaxSize)
+end
+
+-- The bonus (0..1, in steps of 1 / QTEBonus.Steps) for a needle angle in degrees.
+function LaunchConfig.bonusForAngle(angle: number): number
+	local q = LaunchConfig.QTEBonus
+	local away = math.abs(((angle - q.Center + 180) % 360) - 180)
+	local raw = math.clamp(1 - (away - q.FullWithin) / (q.ZeroAt - q.FullWithin), 0, 1)
+	return math.floor(raw * q.Steps + 0.5) / q.Steps
+end
+
+-- Launch speed multiplier for a bonus (0..1): 1 at +0%, MaxMultiplier (1.2 = +20%) at full bonus.
+function LaunchConfig.multiplierForBonus(bonus: number): number
+	return 1 + math.clamp(bonus, 0, 1) * (LaunchConfig.QTEBonus.MaxMultiplier - 1)
+end
+
+-- The bonus as shown to the player, "+12%". Derived from the multiplier the shot really uses, so the number
+-- on screen is always the bonus that is applied.
+function LaunchConfig.bonusText(bonus: number): string
+	return string.format("+%d%%", math.floor((LaunchConfig.multiplierForBonus(bonus) - 1) * 100 + 0.5))
 end
 
 return LaunchConfig

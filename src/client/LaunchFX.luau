@@ -5,24 +5,14 @@ local RunService = game:GetService("RunService")
 local TweenService = game:GetService("TweenService")
 
 local Config = require(ReplicatedStorage.Shared.LaunchConfig)
+local CannonFuse = require(ReplicatedStorage.Shared.CannonFuse)
+local CannonPose = require(script.Parent.CannonPose)
 
 local LaunchFX = {}
 
 local SMOKE = "rbxasset://textures/particles/smoke_main.dds"
 local SPARK = "rbxasset://textures/particles/sparkles_main.dds"
 local SNOW = Color3.fromRGB(240, 248, 255)
-
-local restPivots: { [Model]: CFrame } = {}
-local recoilConn: { [Model]: RBXScriptConnection } = {}
-
-local function restPivot(cannon: Model): CFrame
-	local pivot = restPivots[cannon]
-	if not pivot then
-		pivot = cannon:GetPivot()
-		restPivots[cannon] = pivot
-	end
-	return pivot
-end
 
 -- Invisible client-only part to host emitters, lights and sounds at a point.
 local function anchor(cf: CFrame, lifetime: number): Part
@@ -89,11 +79,14 @@ local function snowChunks(origin: Vector3, direction: Vector3, spread: number, c
 	end
 end
 
--- Sparks, smoke and a crackle at the fuse. Returns a function that puts it out.
+-- Sparks, smoke and a crackle at the fuse. If the cannon has a CannonFuse, the sparks ride along it as it
+-- burns from the tip to the vent. Returns a function that burns off the rest and puts it out (call on fire).
 function LaunchFX.fuse(cannon: Model): () -> ()
-	restPivot(cannon)
-	local barrel = cannon:FindFirstChild(Config.BarrelName)
-	local fuse = barrel and barrel:FindFirstChild("Fuse") :: Attachment?
+	CannonPose.prepare(cannon)
+	local fuseModel = cannon:FindFirstChild(CannonFuse.ModelName) :: Model?
+	local burn = fuseModel and CannonFuse.burn(fuseModel, Config.FuseLeadTime + Config.QTETimeout)
+	local barrel = cannon:FindFirstChild(Config.partName(cannon, "Barrel"))
+	local fuse = if burn then burn.Attachment else barrel and barrel:FindFirstChild("Fuse") :: Attachment?
 	if not fuse then
 		return function() end
 	end
@@ -135,7 +128,7 @@ function LaunchFX.fuse(cannon: Model): () -> ()
 		light.Brightness = 1.6 + math.random() * 1.4
 	end)
 
-	return function()
+	local function putOut()
 		flicker:Disconnect()
 		sparks.Enabled = false
 		smoke.Enabled = false
@@ -144,36 +137,29 @@ function LaunchFX.fuse(cannon: Model): () -> ()
 		Debris:AddItem(sparks, 1)
 		Debris:AddItem(smoke, 1.5)
 	end
-end
 
--- Kick the cannon back and let it settle with a small wobble.
-local function recoil(cannon: Model)
-	local rest = restPivot(cannon)
-	if recoilConn[cannon] then
-		recoilConn[cannon]:Disconnect()
+	if not burn or not fuseModel then
+		return putOut
 	end
-	local t0 = os.clock()
-	local KICK, PITCH, DURATION = 2.2, math.rad(7), 0.9
-	recoilConn[cannon] = RunService.RenderStepped:Connect(function()
-		local t = os.clock() - t0
-		if t >= DURATION then
-			recoilConn[cannon]:Disconnect()
-			recoilConn[cannon] = nil
-			cannon:PivotTo(rest)
-			return
-		end
-		-- fast snap back (0.05 s), then a damped spring home
-		local k = t < 0.05 and t / 0.05 or math.exp(-7 * (t - 0.05)) * math.cos(16 * (t - 0.05))
-		local jitter = t < 0.25 and (1 - t / 0.25) * 0.15 or 0
-		cannon:PivotTo(rest
-			* CFrame.new((math.random() - 0.5) * jitter, (math.random() - 0.5) * jitter, -KICK * k)
-			* CFrame.Angles(-PITCH * k, 0, 0))
-	end)
+	local model: Model = fuseModel
+	local stopped = false
+	return function()
+		if stopped then return end
+		stopped = true
+		burn:rush(Config.FuseRushTime) -- whatever is left flashes down to the vent
+		task.delay(Config.FuseRushTime + 0.05, function()
+			putOut()
+			burn:stop()
+		end)
+		task.delay(Config.FuseRegrowDelay, function()
+			if model.Parent then CannonFuse.restore(model) end
+		end)
+	end
 end
 
--- Muzzle blast: flash, smoke cloud, snow spray, snow chunks, boom, recoil.
+-- Muzzle blast: flash, smoke cloud, snow spray, snow chunks, boom, recoil (see CannonPose).
 function LaunchFX.fire(cannon: Model)
-	local barrel = cannon:FindFirstChild(Config.BarrelName)
+	local barrel = cannon:FindFirstChild(Config.partName(cannon, "Barrel"))
 	local muzzle = barrel and barrel:FindFirstChild("Muzzle") :: Attachment?
 	if not muzzle then return end
 	local cf = muzzle.WorldCFrame
@@ -214,7 +200,7 @@ function LaunchFX.fire(cannon: Model)
 
 	snowChunks(cf.Position, cf.LookVector, 0.7, 10, NumberRange.new(35, 70))
 	sound(Config.Sounds.Fire, host, 1.4, 0.95 + math.random() * 0.1)
-	recoil(cannon)
+	CannonPose.recoil(cannon)
 end
 
 -- Ground slam: snow burst along the surface normal, a ring of puffs, chunks and a thud.

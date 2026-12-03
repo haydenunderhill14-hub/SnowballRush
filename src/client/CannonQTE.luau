@@ -1,5 +1,6 @@
 -- Circular timing ring: a needle sweeps a segmented ring until the player presses.
 -- CannonQTE.run(timeout) yields and returns the needle angle (or nil on timeout) and the tier hit.
+-- The hub shows the live bonus (+0% to +20% in 1% steps, Config.bonusForAngle); the coloured bands are a guide.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -15,6 +16,14 @@ local RING_RADIUS = 0.39 -- centre of the ring band, as a share of the widget
 local RING_THICKNESS = 0.15
 local FONT = Enum.Font.FredokaOne
 local DARK = Color3.fromRGB(28, 32, 58)
+-- Kept compact and soft so it doesn't compete with the cannon and slope behind it: a small, see-through
+-- ring low in the middle of the screen, tier colours muted until the needle passes over them.
+local MUTE = 0.3 -- how far tier colours are pulled toward the panel colour
+local SEGMENT_FADE = 0.2 -- segment transparency when the needle isn't on it
+
+local function muted(c: Color3): Color3
+	return c:Lerp(DARK, MUTE)
+end
 
 local PRESS_KEYS = {
 	[Enum.KeyCode.Space] = true,
@@ -50,10 +59,6 @@ local function label(parent: Instance, props: { [string]: any }, strokeColor: Co
 	return l
 end
 
-local function bonusText(tier: Config.Tier): string
-	return string.format("+%d%%", math.floor((tier.Multiplier - 1) * 100 + 0.5))
-end
-
 local function build()
 	local gui = new("ScreenGui", {
 		Name = "CannonQTE",
@@ -66,12 +71,12 @@ local function build()
 	local root = new("Frame", {
 		Name = "Ring",
 		AnchorPoint = Vector2.new(0.5, 0.5),
-		Position = UDim2.fromScale(0.64, 0.44),
-		Size = UDim2.fromScale(0.34, 0.34),
+		Position = UDim2.fromScale(0.7, 0.7),
+		Size = UDim2.fromScale(0.2, 0.2),
 		BackgroundTransparency = 1,
 	}, gui)
 	new("UIAspectRatioConstraint", { AspectRatio = 1, DominantAxis = Enum.DominantAxis.Height }, root)
-	new("UISizeConstraint", { MinSize = Vector2.new(170, 170), MaxSize = Vector2.new(330, 330) }, root)
+	new("UISizeConstraint", { MinSize = Vector2.new(120, 120), MaxSize = Vector2.new(190, 190) }, root)
 	local pop = new("UIScale", { Scale = 0 }, root)
 
 	local back = new("Frame", {
@@ -80,10 +85,10 @@ local function build()
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromScale(1, 1),
 		BackgroundColor3 = DARK,
-		BackgroundTransparency = 0.1,
+		BackgroundTransparency = 0.45,
 	}, root)
 	round(back)
-	new("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 4 }, back)
+	new("UIStroke", { Color = Color3.new(1, 1, 1), Thickness = 1.5, Transparency = 0.6 }, back)
 
 	-- Chunky block segments around the ring, coloured by bonus tier.
 	local segments = {}
@@ -98,7 +103,8 @@ local function build()
 			Position = UDim2.fromScale(0.5 + RING_RADIUS * math.sin(a), 0.5 - RING_RADIUS * math.cos(a)),
 			Size = UDim2.fromScale(arc * 0.84, RING_THICKNESS),
 			Rotation = centerDeg,
-			BackgroundColor3 = tier.Color,
+			BackgroundColor3 = muted(tier.Color),
+			BackgroundTransparency = SEGMENT_FADE,
 			BorderSizePixel = 0,
 		}, root)
 		round(seg, 0.25)
@@ -111,16 +117,16 @@ local function build()
 		Position = UDim2.fromScale(0.5, 0.5),
 		Size = UDim2.fromScale(0.5, 0.5),
 		BackgroundColor3 = Color3.fromRGB(44, 50, 88),
+		BackgroundTransparency = 0.35,
 	}, root)
 	round(hub)
-	new("UIStroke", { Color = DARK, Thickness = 3 }, hub)
 	local bonus = label(hub, {
 		Name = "Bonus",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5),
-		Size = UDim2.fromScale(0.78, 0.42),
+		Size = UDim2.fromScale(0.7, 0.34),
 		Text = "+0%",
-	}, DARK, 3)
+	}, DARK, 1.5)
 
 	local needle = new("Frame", {
 		Name = "Needle",
@@ -134,39 +140,33 @@ local function build()
 		Name = "Pointer",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, 0.5 - RING_RADIUS),
-		Size = UDim2.fromScale(0.05, 0.26),
+		Size = UDim2.fromScale(0.05, 0.24),
 		BackgroundColor3 = Color3.new(1, 1, 1),
 		ZIndex = 3,
 	}, needle)
 	round(pointer)
-	new("UIStroke", { Color = DARK, Thickness = 3 }, pointer)
+	new("UIStroke", { Color = DARK, Thickness = 1.5 }, pointer)
 
+	-- one short line under the ring; the green segments already show where the best bonus is
 	local prompt = label(root, {
 		Name = "Prompt",
 		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 1.06),
-		Size = UDim2.fromScale(1.5, 0.17),
+		Position = UDim2.fromScale(0.5, 1.04),
+		Size = UDim2.fromScale(1.1, 0.13),
 		Text = "PRESS TO SHOOT!",
-	}, DARK, 4)
+		TextTransparency = 0.1,
+	}, DARK, 2)
 	local promptScale = new("UIScale", {}, prompt)
-	label(root, {
-		Name = "Hint",
-		AnchorPoint = Vector2.new(0.5, 0),
-		Position = UDim2.fromScale(0.5, 1.24),
-		Size = UDim2.fromScale(1, 0.1),
-		Text = string.format("x%g POWER", Config.Tiers.Perfect.Multiplier),
-		TextColor3 = Config.Tiers.Perfect.Color,
-	}, DARK, 3)
 
 	local result = label(root, {
 		Name = "Result",
 		AnchorPoint = Vector2.new(0.5, 0.5),
 		Position = UDim2.fromScale(0.5, -0.12),
-		Size = UDim2.fromScale(1.3, 0.22),
+		Size = UDim2.fromScale(1.1, 0.18),
 		Text = "",
 		Visible = false,
 		ZIndex = 4,
-	}, DARK, 5)
+	}, DARK, 2.5)
 	local resultScale = new("UIScale", {}, result)
 
 	gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
@@ -183,7 +183,9 @@ local function build()
 	}
 end
 
-function CannonQTE.run(timeout: number): (number?, Config.Tier)
+-- onNeedle (optional) is called every frame with the bonus and tier under the needle, and once more with the
+-- final result, e.g. to slide the landing ring.
+function CannonQTE.run(timeout: number, onNeedle: ((number, Config.Tier) -> ())?): (number?, Config.Tier)
 	local ui = build()
 	local thread = coroutine.running()
 	local t0 = os.clock()
@@ -202,11 +204,14 @@ function CannonQTE.run(timeout: number): (number?, Config.Tier)
 		local old = ui.Segments[highlighted]
 		if old then
 			old.Frame.Size = old.BaseSize
-			old.Frame.BackgroundColor3 = old.Color
+			old.Frame.BackgroundColor3 = muted(old.Color)
+			old.Frame.BackgroundTransparency = SEGMENT_FADE
 		end
+		-- only the segment under the needle shows its full colour
 		local seg = ui.Segments[index]
-		seg.Frame.Size = UDim2.fromScale(seg.BaseSize.X.Scale * 1.15, seg.BaseSize.Y.Scale * 1.35)
-		seg.Frame.BackgroundColor3 = seg.Color:Lerp(Color3.new(1, 1, 1), 0.35)
+		seg.Frame.Size = UDim2.fromScale(seg.BaseSize.X.Scale * 1.1, seg.BaseSize.Y.Scale * 1.25)
+		seg.Frame.BackgroundColor3 = seg.Color:Lerp(Color3.new(1, 1, 1), 0.2)
+		seg.Frame.BackgroundTransparency = 0
 		highlighted = index
 	end
 
@@ -217,9 +222,11 @@ function CannonQTE.run(timeout: number): (number?, Config.Tier)
 		ui.Needle.Rotation = angle
 		highlight(math.floor(angle / (360 / SEGMENTS)) + 1)
 		local tier = Config.tierForAngle(angle)
-		ui.Bonus.Text = bonusText(tier)
+		local bonus = Config.bonusForAngle(angle)
+		ui.Bonus.Text = Config.bonusText(bonus)
+		if onNeedle then onNeedle(bonus, tier) end
 		ui.Bonus.TextColor3 = tier.Color
-		ui.PromptScale.Scale = 1 + 0.06 * math.sin((now - t0) * 9)
+		ui.PromptScale.Scale = 1 + 0.025 * math.sin((now - t0) * 6)
 	end)
 
 	local inputConn: RBXScriptConnection
@@ -232,12 +239,14 @@ function CannonQTE.run(timeout: number): (number?, Config.Tier)
 		if angle then
 			ui.Needle.Rotation = angle
 		end
-		ui.Bonus.Text = bonusText(tier)
+		local bonus = if angle then Config.bonusForAngle(angle) else 0
+		ui.Bonus.Text = Config.bonusText(bonus)
+		if onNeedle then onNeedle(bonus, tier) end
 		ui.Bonus.TextColor3 = tier.Color
 		ui.Result.Text = angle and tier.Label or "TOO SLOW!"
 		ui.Result.TextColor3 = tier.Color
 		ui.Result.Visible = true
-		ui.ResultScale.Scale = 1.8
+		ui.ResultScale.Scale = 1.4
 		TweenService:Create(ui.ResultScale, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
 		task.delay(0.55, function()
 			TweenService:Create(ui.Pop, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.In), { Scale = 0 }):Play()
