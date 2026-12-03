@@ -32,6 +32,11 @@ local OUTLINE_FADE = 0.1
 local FILL_FADE = 0.82
 local OUTLINE_FAINT = 0.55
 local FILL_FAINT = 0.94
+-- PROTOTYPE reach band (Config.Markers.ReachBand)
+local BAND_COLOR = Color3.fromRGB(225, 240, 255)
+local BAND_FADE = 0.78 -- faint, so it shows the range without competing with the rings
+local BAND_WIDTH = 0.35 -- share of the marker size at that distance
+local BAND_THICKNESS = 0.1
 
 local function smoothstep(a: number, b: number, x: number): number
 	local t = math.clamp((x - a) / (b - a), 0, 1)
@@ -63,6 +68,7 @@ export type Preview = typeof(setmetatable(
 		LastCompute: number,
 		Placed: boolean,
 		Conn: RBXScriptConnection?,
+		Band: BasePart?,
 	},
 	TrajectoryPreview
 ))
@@ -159,6 +165,14 @@ function TrajectoryPreview.new(cannon: Model, rig: CannonAim.Rig): Preview
 		self.Rings[name] = ring
 		self.Labels[name] = label
 	end
+	if Config.Markers.ReachBand then
+		-- PROTOTYPE: a faint strip from the +0% landing to the +20% landing, so the whole reach shows while aiming
+		local band = newPart("ReachBand", folder)
+		band.Color = BAND_COLOR
+		band.Transparency = 1
+		band.Size = Vector3.new(1, BAND_THICKNESS, 1)
+		self.Band = band
+	end
 	folder.Parent = workspace
 
 	self.Conn = RunService.RenderStepped:Connect(function(dt)
@@ -225,7 +239,7 @@ end
 local function cast(self: Preview, params: RaycastParams, bonus: number): (number, Vector3, Vector3, Vector3, Vector3)
 	local origin, direction = CannonAim.launch(self.Rig, self.Yaw, self.Pitch)
 	local gravity = Vector3.new(0, -workspace.Gravity * Config.FlightGravityScale, 0)
-	local velocity = direction * Config.BaseLaunchSpeed * Config.multiplierForBonus(bonus)
+	local velocity = direction * Config.BaseLaunchSpeed * Config.multiplierForBonus(bonus) * CannonAim.power(self.Pitch)
 	local t, pos, normal =
 		LaunchTrajectory.findLanding(origin, velocity, gravity, Config.BallStartSize / 2, params, Config.MaxFlightTime, CAST_STEP)
 	return t, pos, normal, origin, velocity
@@ -345,6 +359,22 @@ function TrajectoryPreview._step(self: Preview, dt: number)
 			outline.OutlineColor = self.LiveColor
 			label.TextColor3 = self.LiveColor
 			label.Text = Config.bonusText(self.Bonus)
+		end
+	end
+	local band = self.Band
+	if band then
+		-- lies along the ground between the start and end rings (as they glide), under the rings
+		local a, b = self.Rings.Start.Position, self.Rings.End.Position
+		local along = b - a
+		if along.Magnitude > 0.5 then
+			local normal = self.Rings.Start.CFrame.RightVector -- a ring's X axis is the ground normal
+			local mid = (a + b) / 2
+			local width = Config.markerSize((mid - camPos).Magnitude) * BAND_WIDTH
+			band.CFrame = CFrame.lookAt(mid, mid + along, normal)
+			band.Size = Vector3.new(width, BAND_THICKNESS, along.Magnitude)
+			band.Transparency = BAND_FADE
+		else
+			band.Transparency = 1
 		end
 	end
 	self.LiveShown = active

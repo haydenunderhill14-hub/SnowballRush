@@ -53,7 +53,7 @@ local function hintText(): string
 	elseif last.Name:find("Gamepad") then
 		return "STICK to aim  -  (A) to light the fuse  -  hold (Y) to look"
 	end
-	return (if CAN_TILT then "A/D turn - W/S tilt" else "A/D to aim")
+	return (if CAN_TILT then "A/D turn - W/S distance" else "A/D to aim")
 		.. "  -  SPACE to light the fuse  -  hold Q to look"
 end
 

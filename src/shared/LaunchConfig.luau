@@ -44,13 +44,18 @@ local LaunchConfig = {
 	-- Aiming, before the fuse is lit. Offsets from the barrel's rest pose, in degrees.
 	-- The server clamps whatever the client reports to these ranges.
 	Aim = {
-		-- Left/right only for now, so it stays simple for young players. Straight ahead is always a good shot.
+		-- Straight ahead at rest is always a good shot. Left/right turns; tilt (prototype) shortens or lengthens the shot.
 		YawRange = 12, -- the most any cannon turns left or right; each cannon is also limited by the slope
 		EdgeMargin = 24, -- even a Perfect shot lands at least this far (plus the ball's radius) inside the walls
 		SoftStop = 3, -- degrees before a turn limit where turning slows down, so the stop feels soft
-		-- Tilt is off (both 0). Kept in the code for a later cannon upgrade: e.g. PitchMin = -8, PitchMax = 10.
-		PitchMin = 0, -- lower the barrel this far...
+		-- PROTOTYPE (2026-12-03): tilt back on, down only, so players can drop a shot short onto a nearer target.
+		-- Set both to 0 for left/right-only aiming (the previous default).
+		PitchMin = -14, -- lower the barrel this far...
 		PitchMax = 0, -- ...or raise it this far (rest elevation is LaunchPitchDeg)
+		-- Launch speed at full downward tilt (straight = 1). On this downhill slope the angle alone barely changes
+		-- the distance (-14 deg only shortens a shot ~10 studs), so tilting down also eases off the power. At 0.6 a full
+		-- tilt lands about half as far: the ring moves smoothly from the far landing to a near one.
+		TiltPower = 0.6,
 		YawSpeed = 16, -- degrees per second with a key held / stick fully over
 		PitchSpeed = 12,
 		DragSensitivity = 0.1, -- degrees per pixel when dragging with the mouse or a finger
@@ -125,6 +130,9 @@ local LaunchConfig = {
 		SizePerDistance = 0.075,
 		MinSize = 4.5, -- a bit under the ball (6), so a close ring is a precise aim point
 		MaxSize = 60,
+		-- PROTOTYPE (2026-12-03): a faint strip on the ground from the +0% landing to the +20% landing, so the whole
+		-- reach shows while aiming; the live ring slides along it during the timing ring. false = rings only.
+		ReachBand = true,
 	},
 
 	Camera = {

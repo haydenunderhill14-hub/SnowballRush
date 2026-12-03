@@ -119,7 +119,7 @@ local function fire(player: Player, angle: number?)
 	local tier = if angle then Config.tierForAngle(angle) else Config.Tiers.Ok
 
 	local origin, direction = CannonAim.launch(rig, session.Yaw, session.Pitch)
-	local velocity = direction * Config.BaseLaunchSpeed * Config.multiplierForBonus(bonus)
+	local velocity = direction * Config.BaseLaunchSpeed * Config.multiplierForBonus(bonus) * CannonAim.power(session.Pitch)
 	local gravity = Vector3.new(0, -workspace.Gravity * Config.FlightGravityScale, 0)
 	local radius = Config.BallStartSize / 2
 

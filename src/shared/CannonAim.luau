@@ -75,13 +75,24 @@ function CannonAim.launch(rig: Rig, yaw: number, pitch: number): (Vector3, Vecto
 	return t * rig.Muzzle, t:VectorToWorldSpace(rig.Direction)
 end
 
+-- Launch speed factor for a tilt: 1 at rest, easing down to Aim.TiltPower at full downward tilt (PitchMin).
+-- Upward tilt keeps full power. Used by the server's shot, the preview and the turn-limit fit alike.
+function CannonAim.power(pitch: number): number
+	local aim = Config.Aim
+	if pitch >= 0 or aim.PitchMin >= 0 then
+		return 1
+	end
+	local t = math.clamp(pitch / aim.PitchMin, 0, 1)
+	return 1 + (aim.TiltPower - 1) * t
+end
+
 -- Works out how far a cannon may turn each way so that even the strongest shot (full bonus, any allowed
 -- tilt) lands where `isSafe` says it's fine, e.g. inside the slope with room to spare. Fills in
 -- rig.YawMin / rig.YawMax. Steps outward from straight and stops at the first unsafe landing, so the
 -- straight shot is always allowed.
 function CannonAim.fitYawToSlope(rig: Rig, params: RaycastParams, isSafe: (Vector3) -> boolean)
 	local LaunchTrajectory = require(script.Parent.LaunchTrajectory)
-	local speed = Config.BaseLaunchSpeed * Config.multiplierForBonus(1) -- the strongest possible shot
+	local speed = Config.BaseLaunchSpeed * Config.multiplierForBonus(1) -- the strongest possible shot (before tilt)
 	local gravity = Vector3.new(0, -workspace.Gravity * Config.FlightGravityScale, 0)
 	local radius = Config.BallStartSize / 2
 	local pitches = { Config.Aim.PitchMin, Config.Aim.PitchMax }
@@ -91,7 +102,7 @@ function CannonAim.fitYawToSlope(rig: Rig, params: RaycastParams, isSafe: (Vecto
 		for _, pitch in pitches do
 			local origin, direction = CannonAim.launch(rig, yaw, pitch)
 			local _, landing = LaunchTrajectory.findLanding(
-				origin, direction * speed, gravity, radius, params, Config.MaxFlightTime, 1 / 30)
+				origin, direction * speed * CannonAim.power(pitch), gravity, radius, params, Config.MaxFlightTime, 1 / 30)
 			if not isSafe(landing) then
 				return false
 			end

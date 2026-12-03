@@ -33,3 +33,8 @@ The server decides everything that matters (bonus, speed, landing). The client o
 - **Chase camera** turns back to `Config.Downhill` after landing. There is no free look on the cannon camera.
 - **Shake** is trauma-based (shake = trauma squared) plus a damped spring `kick`, so stacked hits stay under the caps.
 - Rojo sometimes misses edits: compare `#Source` in Studio to the file before playtesting. The Edit datamodel is unavailable while Play runs.
+
+## Prototype: distance tilt and reach band (branch `prototype/tilt-reach-band`)
+- W/S (stick or drag up/down) tilts the barrel down to `Aim.PitchMin` (-14). On this downhill slope the angle alone barely changes the distance (full tilt about -10 studs), so `CannonAim.power(pitch)` also eases launch speed to `Aim.TiltPower` (0.6) at full tilt: a straight shot lands about 178-232 studs out, full tilt about 92-113. Server shot, preview and the turn-limit fit all use `CannonAim.power`.
+- `Markers.ReachBand`: a faint strip on the ground from the +0% landing to the +20% landing while aiming; the live ring slides along it during the timing ring.
+- Compare against the old behaviour: `PitchMin = 0` (left/right only) and `ReachBand = false`.
