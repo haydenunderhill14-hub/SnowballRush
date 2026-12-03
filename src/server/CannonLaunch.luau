@@ -257,7 +257,7 @@ Remotes.LaunchResult.OnServerEvent:Connect(function(player, token, angle)
 	if now < ring.At then return end
 	-- Where the needle should be if the press happened now, minus the player's ping (the press reached us late).
 	local ping = player:GetNetworkPing()
-	local expected = (ring.Start + Config.NeedleSpeed * math.max(0, now - ring.At - ping)) % 360
+	local expected = Config.needleAngle(ring.Start, now - ring.At - ping)
 	-- Trust the client's angle only when it's close to that estimate (ping jitter); otherwise use the estimate.
 	-- So a fabricated Perfect can only be a few degrees from the real timing.
 	local accepted = if angleGap(angle, expected) <= Config.QTEMaxDriftDeg then angle % 360 else expected

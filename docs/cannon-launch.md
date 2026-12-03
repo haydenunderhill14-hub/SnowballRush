@@ -27,7 +27,7 @@ The server decides everything that matters (bonus, speed, landing). The client o
 
 ## Decisions and gotchas
 - **Aiming is left/right only.** Tilt is off (`PitchMin = PitchMax = 0`) but kept in code for a later upgrade. Each cannon's turn range is fitted so even a full-bonus shot lands `Aim.EdgeMargin` inside the walls, using the Mountain's `HalfWidth` attribute (Studio only; currently 180).
-- **QTE bonus is smooth, +0% to +20%** (`QTEBonus`, 1% steps). The shown % comes from `multiplierForBonus`, so it always equals the applied bonus. The coloured tiers only name and colour the result.
+- **QTE bonus is smooth, +0% to +20%** (`QTEBonus`, 1% steps; full bonus within 14° of the centre). The needle slows to 60% within 20° of the centre (`QTESlow`); server and client both place it with `LaunchConfig.needleAngle`. The shown % comes from `multiplierForBonus`, so it always equals the applied bonus. The coloured tiers only name and colour the result.
 - **Landing rings** are sized by camera distance (`Markers`) and have an AlwaysOnTop `Highlight` so they show through objects. Two coplanar neon rings at one spot z-fight and flicker; the live ring is lifted slightly and only shown during the timing ring.
 - **Snowball steering** sets a target sideways speed and eases toward it, leaving downhill speed and mass alone so hits keep their weight.
 - **Chase camera** turns back to `Config.Downhill` after landing. There is no free look on the cannon camera.

@@ -82,10 +82,18 @@ local LaunchConfig = {
 	-- full bonus within FullWithin degrees of Center, falling evenly to none at ZeroAt degrees away.
 	QTEBonus = {
 		Center = 165, -- middle of the Perfect zone
-		FullWithin = 10,
+		FullWithin = 14, -- (was 10) a slightly wider +20% window
 		ZeroAt = 95, -- the outer edges of the Good zones
 		Steps = 20, -- 20 steps: +0% to +20% in 1% steps
 		MaxMultiplier = 1.2, -- launch speed at the full bonus: +20%
+	},
+	-- The needle slows down as it passes the green centre, so the +20% window is easier to react to. It runs at
+	-- SpeedScale of NeedleSpeed within HalfWidth degrees of QTEBonus.Center, easing back to full speed over the
+	-- next Ease degrees. Server and client both place the needle with LaunchConfig.needleAngle, so they agree.
+	QTESlow = {
+		HalfWidth = 20, -- 145 to 185 degrees
+		Ease = 8,
+		SpeedScale = 0.6, -- about 200 degrees per second
 	},
 	Tiers = TIERS,
 
@@ -226,6 +234,58 @@ end
 -- on screen is always the bonus that is applied.
 function LaunchConfig.bonusText(bonus: number): string
 	return string.format("+%d%%", math.floor((LaunchConfig.multiplierForBonus(bonus) - 1) * 100 + 0.5))
+end
+
+-- Needle position on the timing ring. The needle runs at NeedleSpeed, slowed near the green centre (QTESlow).
+-- A lap's timing is precomputed in small steps so the angle for any elapsed time is quick to look up.
+local NEEDLE_STEP = 0.5 -- degrees per table entry
+local lapTimes: { number } = {} -- lapTimes[i] = seconds to sweep from 0 to (i - 1) * NEEDLE_STEP degrees
+
+local function needleSpeedAt(angle: number): number
+	local slow = LaunchConfig.QTESlow
+	local away = math.abs(((angle - LaunchConfig.QTEBonus.Center + 180) % 360) - 180)
+	local k = 1
+	if away <= slow.HalfWidth then
+		k = slow.SpeedScale
+	elseif away < slow.HalfWidth + slow.Ease then
+		local t = (away - slow.HalfWidth) / slow.Ease
+		t = t * t * (3 - 2 * t)
+		k = slow.SpeedScale + (1 - slow.SpeedScale) * t
+	end
+	return LaunchConfig.NeedleSpeed * k
+end
+
+do
+	local t = 0
+	lapTimes[1] = 0
+	for i = 1, math.floor(360 / NEEDLE_STEP + 0.5) do
+		t += NEEDLE_STEP / needleSpeedAt((i - 0.5) * NEEDLE_STEP)
+		lapTimes[i + 1] = t
+	end
+end
+local LAP_TIME = lapTimes[#lapTimes]
+
+local function timeAtAngle(angle: number): number
+	local x = (angle % 360) / NEEDLE_STEP
+	local i = math.clamp(math.floor(x), 0, #lapTimes - 2)
+	return lapTimes[i + 1] + (lapTimes[i + 2] - lapTimes[i + 1]) * (x - i)
+end
+
+-- Where the needle is `elapsed` seconds after the ring appears, starting at `startAngle` (degrees, 0..360).
+function LaunchConfig.needleAngle(startAngle: number, elapsed: number): number
+	local t = (timeAtAngle(startAngle) + math.max(elapsed, 0)) % LAP_TIME
+	local lo, hi = 1, #lapTimes
+	while hi - lo > 1 do
+		local mid = (lo + hi) // 2
+		if lapTimes[mid] <= t then
+			lo = mid
+		else
+			hi = mid
+		end
+	end
+	local span = lapTimes[lo + 1] - lapTimes[lo]
+	local f = if span > 0 then (t - lapTimes[lo]) / span else 0
+	return ((lo - 1 + f) * NEEDLE_STEP) % 360
 end
 
 return LaunchConfig

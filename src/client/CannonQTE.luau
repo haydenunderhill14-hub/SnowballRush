@@ -193,7 +193,7 @@ function CannonQTE.run(timeout: number, startAngle: number, onNeedle: ((number, 
 	local highlighted = 0
 
 	local function angleAt(t: number): number
-		return (startAngle + Config.NeedleSpeed * (t - t0)) % 360
+		return Config.needleAngle(startAngle, t - t0)
 	end
 
 	TweenService:Create(ui.Pop, TweenInfo.new(0.3, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
