@@ -172,7 +172,15 @@ local function aimShot(rig: CannonAim.Rig, size: number, yaw: number, pitch: num
 	-- high enough to see over the lobby edge down onto the slope where the rings are
 	local camPos = rig.Trunnion - flat * size * 1.1 + Vector3.yAxis * size * 1.3 + right * size * 0.45
 	local landing = preview:landing("End")
-	local focus = if landing then origin:Lerp(landing, 0.25) else origin + flat * size * 3
+	-- Look a quarter of the way to the landing. The landing is only recomputed ~15 times a second, so take just
+	-- its distance and height from it and the direction from the live aim: the camera then turns smoothly with
+	-- the cannon instead of stepping each time the landing updates.
+	local focus = origin + flat * size * 3
+	if landing then
+		local offset = landing - origin
+		local reach = (offset * Vector3.new(1, 0, 1)).Magnitude
+		focus = origin + flat * reach * 0.25 + Vector3.yAxis * offset.Y * 0.25
+	end
 	return CFrame.lookAt(camPos, focus)
 end
 
