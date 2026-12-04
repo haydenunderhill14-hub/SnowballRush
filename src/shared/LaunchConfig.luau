@@ -98,7 +98,6 @@ local LaunchConfig = {
 	Tiers = TIERS,
 	-- How much the launch reacts to the multiplier, so a better press feels better.
 	BonusFeel = {
-		LiveGrow = 0.3, -- the sliding landing ring is up to 30% bigger (and glows more) at x2
 		TickVolume = 0.25, -- soft tick each time the multiplier steps up; its pitch rises with the multiplier
 		BlastAtMin = 0.75, -- camera shake, kick and FOV punch on fire: this much at x1...
 		BlastAtMax = 1.35, -- ...and this much at x2
@@ -146,16 +145,18 @@ local LaunchConfig = {
 		SizePerDistance = 0.075,
 		MinSize = 4.5, -- a bit under the ball (6), so a close ring is a precise aim point
 		MaxSize = 60,
-		-- PROTOTYPE (2026-12-03): a faint strip on the ground from the +0% landing to the +20% landing, so the whole
-		-- reach shows while aiming; the live ring slides along it during the timing ring. false = rings only.
+		-- PROTOTYPE (2026-12-03): a faint strip on the ground from the x1 landing to the x2 landing, so the whole
+		-- reach shows while aiming; the white landing rings slide along it during the timing ring. false = rings only.
 		ReachBand = true,
-		-- The in-flight landing marker: two white rings centred on the spot. Sizes are shares of the outer ring, whose
-		-- normal diameter is OuterScale ball diameters (or the distance-based marker size, if bigger).
+		-- The landing marker (while aiming, during the timing ring and in flight): two white rings centred on the spot.
+		-- Sizes are shares of the outer ring, whose normal diameter is OuterScale ball diameters (or the
+		-- distance-based marker size, if bigger).
 		Landing = {
 			OuterScale = 2, -- outer ring: twice the ball's width
 			InnerShare = 0.5, -- inner ring: half the outer ring
-			LineWidth = 0.1, -- ring line thickness, as a share of the outer radius
-			HighGrow = 0.6, -- up to 60% bigger while the ball is at its highest, shrinking as it comes down
+			LineWidth = 0.1, -- outer ring line thickness, as a share of the outer radius
+			InnerLineWidth = 0.05, -- the inner ring's line is thinner (same share of the outer radius)
+			HighGrow = 0.35, -- this much bigger before the shot and while the ball is high; shrinks to normal as it lands
 			Transparency = 0.1,
 		},
 	},

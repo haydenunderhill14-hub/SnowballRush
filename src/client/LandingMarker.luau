@@ -1,9 +1,12 @@
--- Marks where your snowball will come down while it flies: two clean white rings (a smaller inner ring and a
--- larger outer ring) centred on the landing spot. They're bigger while the ball is high and shrink smoothly to
--- their normal size as it comes down. A small "LANDING" pointer appears only when the spot is off screen.
--- The spot is the server's own landing point from the Fire event, so it's exact.
--- The rings are CylinderHandleAdornments (a cylinder with an InnerRadius is a flat ring), drawn on top of
--- everything so they show through walls and objects.
+-- The landing marker: two clean white rings (a smaller inner ring with a thinner line, and a larger outer ring)
+-- centred on where the snowball will come down.
+--   * Before the shot TrajectoryPreview draws them (LandingMarker.newRings) at the predicted spot, a little bigger
+--     than normal (Markers.Landing.HighGrow).
+--   * In flight LandingMarker.show pins them on the server's exact landing point, still bigger while the ball is
+--     high, shrinking smoothly to their normal size as it comes down. A small "LANDING" pointer appears only when
+--     the spot is off screen.
+-- Each ring is a circle of short white BoxHandleAdornments on an invisible anchor, drawn on top of everything so
+-- they show through walls and objects.
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -19,32 +22,65 @@ local WHITE = Color3.new(1, 1, 1)
 local EDGE_MARGIN = 60 -- pixels from the screen edge for the pinned label
 
 export type Handle = { stop: () -> () }
+export type Rings = {
+	Anchor: BasePart,
+	-- centre the rings on a ground point, flat to the surface, with this outer radius
+	place: (ground: Vector3, normal: Vector3, outerRadius: number) -> (),
+	setVisible: (visible: boolean) -> (),
+	fadeOut: (seconds: number) -> (),
+	destroy: () -> (),
+}
 
 local function smoothstep(x: number): number
 	local t = math.clamp(x, 0, 1)
 	return t * t * (3 - 2 * t)
 end
 
-local function newRing(anchor: BasePart): CylinderHandleAdornment
-	local ring = Instance.new("CylinderHandleAdornment")
-	ring.Adornee = anchor
-	ring.Color3 = WHITE
-	ring.Transparency = Config.Markers.Landing.Transparency
-	ring.Height = 0.15
-	ring.AlwaysOnTop = true
-	ring.ZIndex = 1
-	ring.Parent = anchor
-	return ring
+local OUTER_SEGMENTS = 64 -- straight pieces per ring: enough that it reads as a smooth circle
+local INNER_SEGMENTS = 48
+local THICKNESS = 0.1 -- studs, along the ground normal
+
+-- One ring: short white boxes laid round a circle on the anchor. Drawn on top of everything.
+local function newRing(anchor: BasePart, count: number): { BoxHandleAdornment }
+	local pieces = {}
+	for i = 1, count do
+		local box = Instance.new("BoxHandleAdornment")
+		box.Adornee = anchor
+		box.Color3 = WHITE
+		box.Transparency = Config.Markers.Landing.Transparency
+		box.AlwaysOnTop = true
+		box.ZIndex = 1
+		box.Parent = anchor
+		pieces[i] = box
+	end
+	return pieces
 end
 
--- position: ball centre at landing; normal: surface normal; radius: ball radius;
--- getBall (optional): the ball's current position in flight, so the rings can shrink as it comes down.
-function LandingMarker.show(position: Vector3, normal: Vector3, radius: number, getBall: (() -> Vector3?)?): Handle
+-- Lay a ring's pieces round a circle of this outer radius with this line width, flat in the anchor's XY plane.
+local function shapeRing(pieces: { BoxHandleAdornment }, radius: number, line: number)
+	local count = #pieces
+	local mid = math.max(radius - line / 2, 0.05) -- the middle of the line
+	local length = 2 * mid * math.sin(math.pi / count) * 1.08 -- a little overlap so the joins don't show gaps
+	local size = Vector3.new(line, length, THICKNESS)
+	for i, box in pieces do
+		box.CFrame = CFrame.Angles(0, 0, (i - 1) / count * 2 * math.pi) * CFrame.new(mid, 0, 0)
+		box.Size = size
+	end
+end
+
+-- The outer ring's normal radius for a ball of this radius seen from this far away: a bit wider than the ball,
+-- and never too small to read from where the camera is.
+function LandingMarker.normalRadius(ballRadius: number, cameraDistance: number): number
+	return math.max(ballRadius * 2 * Config.Markers.Landing.OuterScale, Config.markerSize(cameraDistance)) / 2
+end
+
+-- A pair of rings on an invisible anchor (parented to `parent`). Hidden until placed.
+-- Each ring is a circle of short BoxHandleAdornments: a CylinderHandleAdornment with an InnerRadius doesn't render,
+-- and SurfaceGui / BillboardGui rings don't show in Studio's screenshots, so they couldn't be checked.
+function LandingMarker.newRings(parent: Instance): Rings
 	local style = Config.Markers.Landing
-	local ground = position - normal * (radius - 0.2)
-	-- an invisible anchor at the spot; the rings are drawn around it, flat on the ground
 	local anchor = Instance.new("Part")
-	anchor.Name = "LandingMarker"
+	anchor.Name = "LandingRings"
 	anchor.Anchored = true
 	anchor.CanCollide = false
 	anchor.CanQuery = false
@@ -52,10 +88,52 @@ function LandingMarker.show(position: Vector3, normal: Vector3, radius: number, 
 	anchor.CastShadow = false
 	anchor.Transparency = 1
 	anchor.Size = Vector3.one * 0.2
-	anchor.CFrame = CFrame.lookAt(ground, ground + normal) -- a ring's height runs along Z, i.e. the normal
-	anchor.Parent = workspace
-	local inner = newRing(anchor)
-	local outer = newRing(anchor)
+	local outer = newRing(anchor, OUTER_SEGMENTS)
+	local inner = newRing(anchor, INNER_SEGMENTS)
+	local all = table.clone(outer)
+	table.move(inner, 1, #inner, #all + 1, all)
+	local function setVisible(visible: boolean)
+		for _, box in all do
+			box.Visible = visible
+		end
+	end
+	setVisible(false)
+	anchor.Parent = parent
+
+	local lastR = -1
+	return {
+		Anchor = anchor,
+		place = function(ground: Vector3, normal: Vector3, outerR: number)
+			-- the anchor's Z axis runs along the normal, so its XY plane lies flat on the ground
+			anchor.CFrame = CFrame.lookAt(ground + normal * 0.05, ground + normal * 1.05)
+			if math.abs(outerR - lastR) < 0.01 then return end
+			lastR = outerR
+			shapeRing(outer, outerR, math.max(outerR * style.LineWidth, 0.15))
+			shapeRing(inner, outerR * style.InnerShare, math.max(outerR * style.InnerLineWidth, 0.08))
+		end,
+		setVisible = setVisible,
+		fadeOut = function(seconds: number)
+			local info = TweenInfo.new(seconds)
+			for _, box in all do
+				TweenService:Create(box, info, { Transparency = 1 }):Play()
+			end
+			task.delay(seconds + 0.05, function()
+				anchor:Destroy()
+			end)
+		end,
+		destroy = function()
+			anchor:Destroy()
+		end,
+	}
+end
+
+-- In flight. position: ball centre at landing; normal: surface normal; radius: ball radius;
+-- getBall (optional): the ball's current position, so the rings can shrink as it comes down.
+function LandingMarker.show(position: Vector3, normal: Vector3, radius: number, getBall: (() -> Vector3?)?): Handle
+	local style = Config.Markers.Landing
+	local ground = position - normal * (radius - 0.2)
+	local rings = LandingMarker.newRings(workspace)
+	rings.Anchor.Name = "LandingMarker"
 
 	local gui = Instance.new("ScreenGui")
 	gui.Name = "LandingMarker"
@@ -79,21 +157,15 @@ function LandingMarker.show(position: Vector3, normal: Vector3, radius: number, 
 	gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
 
 	local highest = 0 -- highest the ball has been above the spot so far
-	local conn = RunService.RenderStepped:Connect(function()
+	local function step()
 		local camera = workspace.CurrentCamera
-		-- normal size: a bit wider than the ball, and never too small to read from where the camera is
-		local outerD = math.max(radius * 2 * style.OuterScale, Config.markerSize((ground - camera.CFrame.Position).Magnitude))
-		-- bigger while the ball is high, easing down to normal as it reaches the ground
+		-- bigger while the ball is high (the same size the aim preview drew), easing down to normal as it lands
 		local ball = getBall and getBall()
 		local height = if ball then math.max((ball - ground):Dot(normal), 0) else 0
 		highest = math.max(highest, height)
 		local high = if highest > 0 then smoothstep(height / highest) else 0
 		local scale = 1 + style.HighGrow * high
-		local outerR = outerD / 2 * scale
-		local innerR = outerR * style.InnerShare
-		local line = math.max(outerR * style.LineWidth, 0.15)
-		outer.Radius, outer.InnerRadius = outerR, outerR - line
-		inner.Radius, inner.InnerRadius = innerR, innerR - line
+		rings.place(ground, normal, LandingMarker.normalRadius(radius, (ground - camera.CFrame.Position).Magnitude) * scale)
 
 		-- off screen: pin a small pointer to the nearest edge; on screen the rings speak for themselves
 		local viewport = camera.ViewportSize
@@ -110,7 +182,10 @@ function LandingMarker.show(position: Vector3, normal: Vector3, radius: number, 
 			)
 			label.Position = UDim2.fromOffset(p.X, p.Y)
 		end
-	end)
+	end
+	step()
+	rings.setVisible(true)
+	local conn = RunService.RenderStepped:Connect(step)
 
 	local stopped = false
 	return {
@@ -119,12 +194,7 @@ function LandingMarker.show(position: Vector3, normal: Vector3, radius: number, 
 			stopped = true
 			conn:Disconnect()
 			gui:Destroy()
-			local info = TweenInfo.new(0.3)
-			TweenService:Create(inner, info, { Transparency = 1 }):Play()
-			TweenService:Create(outer, info, { Transparency = 1 }):Play()
-			task.delay(0.35, function()
-				anchor:Destroy()
-			end)
+			rings.fadeOut(0.3)
 		end,
 	}
 end
