@@ -115,6 +115,9 @@ local LaunchConfig = {
 	-- Snowball
 	BallStartSize = 6,
 	BallColor = Color3.fromRGB(245, 250, 255),
+	-- Visual mesh welded onto the (then invisible) physics ball: a MeshPart template at ReplicatedStorage.Assets.<name>.
+	-- If it's missing, the plain white ball shows instead.
+	BallMeshName = "LeadSnowball",
 	BallDensity = 0.7,
 	BallFriction = 0.6,
 	BallElasticity = 0.05,

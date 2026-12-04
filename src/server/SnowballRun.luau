@@ -31,6 +31,31 @@ local function getRoot(player: Player): BasePart?
 	return character and character:FindFirstChild("HumanoidRootPart") :: BasePart?
 end
 
+-- Welds the voxel snowball mesh onto the physics ball and hides the ball. The ball keeps doing all the
+-- physics: the mesh has no collision or mass, so its blocky surface can't make the roll wobble.
+local function attachMesh(ball: Part)
+	local assets = ReplicatedStorage:FindFirstChild("Assets")
+	local template = assets and assets:FindFirstChild(Config.BallMeshName)
+	if not (template and template:IsA("MeshPart")) then
+		return
+	end
+	local mesh = template:Clone()
+	mesh.Name = "Mesh"
+	mesh.Size = Vector3.one * ball.Size.X
+	mesh.Anchored = false
+	mesh.CanCollide = false
+	mesh.CanTouch = false
+	mesh.CanQuery = false
+	mesh.Massless = true
+	mesh.CFrame = ball.CFrame
+	local weld = Instance.new("WeldConstraint")
+	weld.Part0 = ball
+	weld.Part1 = mesh
+	weld.Parent = mesh
+	mesh.Parent = ball
+	ball.Transparency = 1
+end
+
 local function hideCharacter(run: Run)
 	local character = run.Player.Character
 	if not character then return end
@@ -74,6 +99,7 @@ function SnowballRun.begin(player: Player, origin: Vector3): Part
 	ball.CanCollide = false
 	ball.CFrame = CFrame.new(origin)
 	ball:SetAttribute("OwnerUserId", player.UserId)
+	attachMesh(ball)
 	ball.Parent = ballFolder
 
 	local run: Run = {
