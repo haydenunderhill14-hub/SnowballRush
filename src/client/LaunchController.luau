@@ -18,6 +18,8 @@ local LandingMarker = require(script.Parent.LandingMarker)
 local LaunchFX = require(script.Parent.LaunchFX)
 local ScoutView = require(script.Parent.ScoutView)
 local TrajectoryPreview = require(script.Parent.TrajectoryPreview)
+local SmoothBall = require(script.Parent.SmoothBall)
+local WindRings = require(script.Parent.WindRings)
 
 local LaunchController = {}
 
@@ -31,6 +33,7 @@ local aiming: CannonAimer.Handle? = nil
 local preview: TrajectoryPreview.Preview? = nil
 local scout: ScoutView.Handle? = nil
 local marker: LandingMarker.Handle? = nil
+local flightCount = 0
 
 local function getCannon(): Model?
 	return Config.findCannon()
@@ -239,6 +242,13 @@ local function onFire(data)
 	local spinAxis = data.Velocity:Cross(Vector3.yAxis)
 	spinAxis = spinAxis.Magnitude > 0.01 and spinAxis.Unit or Vector3.xAxis
 
+	-- our own ball is drawn by SmoothBall (see there); started once the ball instance is here
+	local smooth: SmoothBall.Handle? = nil
+	local function ensureSmooth(b: BasePart)
+		if smooth or not isMine then return end
+		smooth = SmoothBall.start(b)
+	end
+
 	if isMine then
 		CameraRig.setRumble(0, 0.15)
 		-- the blast hits harder the bigger the multiplier (BonusFeel), so x2 feels huge and x1 feels normal
@@ -255,7 +265,10 @@ local function onFire(data)
 		end, data.LaunchTime + data.FlightTime)
 		local lastPos: Vector3 = data.Origin
 		CameraRig.follow(function()
-			if ball and ball.Parent then
+			-- follow the ball as it's drawn (smoothed), not the raw physics steps
+			if smooth then
+				lastPos = smooth.position()
+			elseif ball and ball.Parent then
 				lastPos = ball.Position
 			end
 			return lastPos
@@ -277,24 +290,50 @@ local function onFire(data)
 	-- Instead it leaves the muzzle and eases into server time over CatchUpTime: same landing, no jump.
 	local received = os.clock()
 	local behind = math.max(0, workspace:GetServerTimeNow() - data.LaunchTime)
-	local flightConn: RBXScriptConnection
-	flightConn = RunService.RenderStepped:Connect(function()
-		local t = workspace:GetServerTimeNow() - data.LaunchTime
-		local ease = math.clamp(1 - (os.clock() - received) / CAMERA.CatchUpTime, 0, 1)
-		local shownT = math.max(t - behind * ease * ease, 0)
-		if t < data.FlightTime then
-			if ball and ball.Parent then
-				local pos = LaunchTrajectory.positionAt(data.Origin, data.Velocity, data.Gravity, shownT)
-				ball.CFrame = CFrame.new(pos) * CFrame.fromAxisAngle(spinAxis, -shownT * 9)
-			end
-			return
-		end
-		flightConn:Disconnect()
-		if landed then return end
+	-- wind rings ride the same shown time as the ball, so they can never drift out of step with it
+	local wind = WindRings.start(data.Velocity, radius * 2)
+
+	-- faint black outline on the snowball from the launch on; it rides on the ball and goes with it
+	local outlined = false
+	local function addOutline(b: BasePart)
+		if outlined or not Config.BallOutline.Enabled then return end
+		outlined = true
+		local h = Instance.new("Highlight")
+		h.Name = "BallOutline"
+		-- outline the visible mesh (the physics ball under it is invisible)
+		h.Adornee = b:FindFirstChild("Mesh") or b
+		h.FillTransparency = 1
+		h.OutlineColor = Config.BallOutline.Color
+		h.OutlineTransparency = Config.BallOutline.Transparency
+		h.DepthMode = Enum.HighlightDepthMode.Occluded
+		h.Parent = b
+	end
+
+	-- How the ball leaves the ground: the same velocity the server gives it when it hands it to physics.
+	local landVelocity: Vector3
+	do
+		local v = LaunchTrajectory.velocityAt(data.Velocity, data.Gravity, data.FlightTime)
+		local n: Vector3 = data.LandNormal
+		landVelocity = (v - n * v:Dot(n)) * Config.LandingSpeedKeep
+	end
+	local landSpinRate = landVelocity.Magnitude / radius
+	local landSpinAxis = data.LandNormal:Cross(landVelocity)
+	landSpinAxis = if landSpinAxis.Magnitude > 1e-3 then landSpinAxis.Unit else spinAxis
+	local landRotation = CFrame.fromAxisAngle(spinAxis, -data.FlightTime * 9) -- its turn at touchdown
+	local groundParams = RaycastParams.new()
+	groundParams.FilterType = Enum.RaycastFilterType.Exclude
+	local ignore: { Instance } = {}
+	for _, name in { "Snowballs", "WindRingFX" } do
+		local folder = workspace:FindFirstChild(name)
+		if folder then table.insert(ignore, folder) end
+	end
+	for _, p in Players:GetPlayers() do
+		if p.Character then table.insert(ignore, p.Character) end
+	end
+	groundParams.FilterDescendantsInstances = ignore
+
+	local function onLanded()
 		landed = true
-		if ball and ball.Parent then
-			ball.CFrame = CFrame.new(data.LandPosition)
-		end
 		LaunchFX.impact(data.LandPosition - data.LandNormal * radius, data.LandNormal, radius * 2)
 		if isMine then
 			clearMarker()
@@ -313,6 +352,93 @@ local function onFire(data)
 				CameraRig.addTrauma(CAMERA.OtherLandTrauma)
 			end
 		end
+	end
+
+	local SMOOTH = Config.SmoothBall
+	local shownT: number? = nil
+	local lastShownT = 0
+	flightCount += 1
+	local bindName = "BallFlight" .. flightCount
+	local function finishFlight()
+		RunService:UnbindFromRenderStep(bindName)
+	end
+	-- Runs before the chase cam every frame, so the camera always aims at this frame's ball.
+	RunService:BindToRenderStep(bindName, Enum.RenderPriority.Camera.Value - 2, function(dt: number)
+		local t = workspace:GetServerTimeNow() - data.LaunchTime
+		local ease = math.clamp(1 - (os.clock() - received) / CAMERA.CatchUpTime, 0, 1)
+		local target = math.max(t - behind * ease * ease, 0)
+		-- Step the shown time by the frame time and only lean it toward server time: a clock read lands at an
+		-- uneven point inside each frame (and the server clock gets corrected in live games), the frame time doesn't.
+		local s = shownT
+		if s == nil then
+			s = target
+		else
+			local stepped = s + dt
+			s = math.max(stepped + (target - stepped) * (1 - math.exp(-SMOOTH.ClockPull * dt)), s)
+		end
+		shownT = s
+		local b = ball
+		if b and b.Parent then
+			ensureSmooth(b)
+			addOutline(b) -- here rather than at fire: with streaming, the ball can arrive a moment later
+		end
+
+		if not landed then
+			-- the arc (with a safety stop in case the clock ever lags far behind the server's landing)
+			if s < data.FlightTime and t < data.FlightTime + 0.25 then
+				local pos = LaunchTrajectory.positionAt(data.Origin, data.Velocity, data.Gravity, s)
+				local cf = CFrame.new(pos) * CFrame.fromAxisAngle(spinAxis, -s * 9)
+				if b and b.Parent then
+					b.CFrame = cf
+				end
+				if smooth then
+					smooth.set(cf)
+				end
+				if wind then
+					wind.update(pos, LaunchTrajectory.velocityAt(data.Velocity, data.Gravity, s), math.max(s - lastShownT, 0))
+				end
+				lastShownT = s
+				return
+			end
+			if wind then
+				wind.finish()
+			end
+			onLanded()
+			if not isMine then
+				if b and b.Parent then
+					b.CFrame = CFrame.new(data.LandPosition)
+				end
+				finishFlight()
+				return
+			end
+		end
+
+		-- Our ball has touched down (exactly on the landing spot). The server hands it to physics a moment
+		-- later, one trip over the network. Until then it keeps rolling on with its landing velocity, hugging
+		-- the ground, so it never stalls; then that exact state goes to physics, which we own from here.
+		local gap = math.clamp(s - data.FlightTime, 0, SMOOTH.MaxLandingGap)
+		local pos = data.LandPosition + landVelocity * gap
+		local hit = workspace:Raycast(pos + data.LandNormal * radius * 2, -data.LandNormal * radius * 4, groundParams)
+		if hit then
+			pos = hit.Position + hit.Normal * radius
+		end
+		local cf = CFrame.new(pos) * CFrame.fromAxisAngle(landSpinAxis, landSpinRate * gap) * landRotation
+		if not (b and b.Parent) then
+			if s - data.FlightTime > 3 then
+				finishFlight() -- the ball never showed up
+			end
+			return
+		end
+		b.CFrame = cf
+		if smooth then
+			smooth.set(cf)
+		end
+		if b.Anchored then
+			return -- not handed over yet
+		end
+		b.AssemblyLinearVelocity = landVelocity
+		b.AssemblyAngularVelocity = landSpinAxis * landSpinRate
+		finishFlight()
 	end)
 end
 

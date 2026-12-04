@@ -122,6 +122,58 @@ local LaunchConfig = {
 	BallFriction = 0.6,
 	BallElasticity = 0.05,
 
+	-- Faint black outline around the snowball (a Highlight, outline only) from the launch until the run ends,
+	-- so the player can always pick out their ball without it pulling focus
+	BallOutline = {
+		Enabled = true,
+		Color = Color3.fromRGB(0, 0, 0),
+		Transparency = 0.6, -- 0 = solid black, 1 = gone
+	},
+
+	-- Smooth drawing of your own ball (client/SmoothBall.luau and the flight step in LaunchController)
+	SmoothBall = {
+		ClockPull = 8, -- the flight clock runs on frame time and leans toward server time at this rate (per second)
+		Pull = 12, -- while rolling, how fast the drawn ball leans toward the physics ball (per second)
+		SnapDistance = 12, -- further apart than this (a reset or teleport) and it jumps instead of gliding
+		MaxLandingGap = 0.6, -- seconds it keeps rolling the ball on by itself while the server hands it to physics
+	},
+
+	-- Wind rings in flight (client/WindRings.luau; meshes in ReplicatedStorage.Assets.VFX.WindRing).
+	-- The effect runs on its own clock: Rate x the ball's current speed share. Lives and gaps are in that clock.
+	WindRings = {
+		RateAtMin = 0.85, -- playback speed at a plain x1 shot...
+		RateAtMax = 1.6, -- ...and at the strongest x2 shot
+		MinSpeedShare = 0.55, -- never slower than this share of the launch rate (top of a high arc)
+		Color = Color3.fromRGB(205, 230, 255),
+		Opacity = 0.5, -- transparency of a ring at its most visible (it fades in and out)
+		Carry = 0.75, -- share of the ball's velocity the rings keep, so they slide back off it gently
+		SwirlEvery = 0.3, -- a swirl ring (WindCircle) this often (was 0.14: ~4 overlapped and read as a tunnel)
+		SwirlLife = 0.55,
+		SwirlFrom = 1.25, -- ring width in ball diameters: spawn...
+		SwirlTo = 2.6, -- ...and at the end of its life
+		SwirlSpin = 9, -- radians per effect second around the flight direction
+		PulseEvery = 0.9, -- a clean pulse ring (WindRing2) this often (was 0.6)
+		PulseLife = 0.4,
+		PulseTo = 2.6,
+		BurstSize = 3, -- the two muzzle rings
+		-- Air cone (ChunkyWind) at the ball's nose: off since 2026-12-03, the user found it bulky and static
+		ConeEnabled = false,
+		ConeWidth = 1.5, -- air cone width in ball diameters
+		ConeAhead = 0.55, -- how far in front of the ball's centre it sits, in diameters (narrow end forward)
+		ConeSpin = 5,
+		ConeOpacity = 0.72, -- transparency at full strength (kept faint so the ball always reads through it)
+		FadeTime = 0.2, -- cone fade after landing (real seconds)
+		-- Simple ribbon trail behind the ball in flight
+		Trail = {
+			Enabled = true,
+			Width = 0.7, -- in ball diameters, tapering to nothing at the tail
+			Lifetime = 0.35, -- seconds each bit of trail lasts (faster shots = longer trail)
+			Transparency = 0.45, -- at the ball, fading to invisible at the tail
+			LightEmission = 0.2,
+			Color = Color3.fromRGB(255, 255, 255),
+		},
+	},
+
 	-- Rolling
 	Downhill = Vector3.new(0, 0, 1), -- the slope runs along +Z; the chase cam faces this way once the ball lands
 	RollMaxSpeed = 140, -- caps physics speed so runs last long enough to steer
