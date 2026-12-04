@@ -158,6 +158,8 @@ local LaunchConfig = {
 			InnerLineWidth = 0.05, -- the inner ring's line is thinner (same share of the outer radius)
 			HighGrow = 0.35, -- this much bigger before the shot and while the ball is high; shrinks to normal as it lands
 			Transparency = 0.1,
+			VanishTime = 0.35, -- in flight, the rings shrink and fade to nothing over this many seconds before touchdown
+			VanishTo = 0.4, -- ...ending at this share of their size
 		},
 	},
 

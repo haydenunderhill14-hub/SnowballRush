@@ -235,7 +235,7 @@ local function onFire(data)
 		clearMarker()
 		marker = LandingMarker.show(data.LandPosition, data.LandNormal, radius, function()
 			return if ball and ball.Parent then ball.Position else nil
-		end)
+		end, data.LaunchTime + data.FlightTime)
 		local lastPos: Vector3 = data.Origin
 		CameraRig.follow(function()
 			if ball and ball.Parent then
@@ -322,9 +322,7 @@ local function onLaunchFuse(data)
 	end
 	task.wait(data.FuseLeadTime)
 	CameraRig.setRumble(CAMERA.FuseRumble, data.Timeout) -- builds slowly while the fuse burns down
-	local angle = CannonQTE.run(data.Timeout, data.StartAngle, function(bonus, tier)
-		if preview then preview:setBonus(bonus, tier.Color) end -- slide the landing ring with the needle
-	end)
+	local angle = CannonQTE.run(data.Timeout, data.StartAngle)
 	if angle then
 		Remotes.LaunchResult:FireServer(data.Token, angle)
 	end

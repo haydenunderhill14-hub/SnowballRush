@@ -27,6 +27,8 @@ export type Rings = {
 	-- centre the rings on a ground point, flat to the surface, with this outer radius
 	place: (ground: Vector3, normal: Vector3, outerRadius: number) -> (),
 	setVisible: (visible: boolean) -> (),
+	-- 0 = normal, 1 = fully faded out
+	setFade: (fade: number) -> (),
 	fadeOut: (seconds: number) -> (),
 	destroy: () -> (),
 }
@@ -112,6 +114,12 @@ function LandingMarker.newRings(parent: Instance): Rings
 			shapeRing(inner, outerR * style.InnerShare, math.max(outerR * style.InnerLineWidth, 0.08))
 		end,
 		setVisible = setVisible,
+		setFade = function(fade: number)
+			local t = style.Transparency + (1 - style.Transparency) * math.clamp(fade, 0, 1)
+			for _, box in all do
+				box.Transparency = t
+			end
+		end,
 		fadeOut = function(seconds: number)
 			local info = TweenInfo.new(seconds)
 			for _, box in all do
@@ -128,8 +136,16 @@ function LandingMarker.newRings(parent: Instance): Rings
 end
 
 -- In flight. position: ball centre at landing; normal: surface normal; radius: ball radius;
--- getBall (optional): the ball's current position, so the rings can shrink as it comes down.
-function LandingMarker.show(position: Vector3, normal: Vector3, radius: number, getBall: (() -> Vector3?)?): Handle
+-- getBall (optional): the ball's current position, so the rings can shrink as it comes down;
+-- landAt (optional): server time of touchdown. Over the last Markers.Landing.VanishTime the rings shrink and fade
+-- to nothing, so they're gone before the landing camera punch (FOV zoom + nod down) could make them look bigger.
+function LandingMarker.show(
+	position: Vector3,
+	normal: Vector3,
+	radius: number,
+	getBall: (() -> Vector3?)?,
+	landAt: number?
+): Handle
 	local style = Config.Markers.Landing
 	local ground = position - normal * (radius - 0.2)
 	local rings = LandingMarker.newRings(workspace)
@@ -158,6 +174,7 @@ function LandingMarker.show(position: Vector3, normal: Vector3, radius: number, 
 
 	local highest = 0 -- highest the ball has been above the spot so far
 	local current = math.huge -- the outer radius drawn last frame
+	local left = 1 -- 1 until the final VanishTime, then down to 0 at touchdown
 	local function step()
 		local camera = workspace.CurrentCamera
 		-- bigger while the ball is high (the same size the aim preview drew), easing down to normal as it lands
@@ -167,16 +184,20 @@ function LandingMarker.show(position: Vector3, normal: Vector3, radius: number, 
 		-- until the ball has reached us (streaming), hold the full starting size
 		local high = if ball then (if highest > 0 then smoothstep(height / highest) else 0) else (if highest > 0 then 0 else 1)
 		local scale = 1 + style.HighGrow * high
+		if landAt then
+			left = smoothstep((landAt - workspace:GetServerTimeNow()) / style.VanishTime)
+			scale *= style.VanishTo + (1 - style.VanishTo) * left
+		end
 		local target = LandingMarker.normalRadius(radius, (ground - camera.CFrame.Position).Magnitude) * scale
-		-- only ever shrink: the camera-distance part of the size grows when the chase cam pulls back near landing,
-		-- which made the rings swell just before touchdown
+		-- only ever shrink: the camera-distance part of the size grows when the chase cam pulls back near landing
 		current = math.min(current, target)
 		rings.place(ground, normal, current)
+		rings.setFade(1 - left)
 
 		-- off screen: pin a small pointer to the nearest edge; on screen the rings speak for themselves
 		local viewport = camera.ViewportSize
 		local screen, onScreen = camera:WorldToViewportPoint(ground)
-		label.Visible = not onScreen
+		label.Visible = not onScreen and left > 0
 		if not onScreen then
 			local p = Vector2.new(screen.X, screen.Y)
 			if screen.Z < 0 then
@@ -200,7 +221,12 @@ function LandingMarker.show(position: Vector3, normal: Vector3, radius: number, 
 			stopped = true
 			conn:Disconnect()
 			gui:Destroy()
-			-- keep shrinking as they fade, so the last thing they do is get smaller
+			if left <= 0.01 then
+				-- already shrunk and faded away at touchdown
+				rings.destroy()
+				return
+			end
+			-- ended early (respawn, cancelled run): keep shrinking as they fade
 			local FADE = 0.3
 			local from = if current < math.huge then current else LandingMarker.normalRadius(radius, 0)
 			local start = os.clock()

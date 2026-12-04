@@ -1,7 +1,7 @@
 -- Shot preview while aiming: a dotted arc for the strongest shot, and the landing marker (two white rings, drawn
 -- by LandingMarker.newRings) on the ground where the shot would land.
--- The rings sit on the x2 (full bonus) landing and stay there through the timing ring, which only adds the live
--- multiplier above them (setBonus). On fire the flight marker moves them to the real landing spot.
+-- The rings sit on the x2 (full bonus) landing and stay there through the timing ring (no sliding, no multiplier
+-- label). On fire the flight marker moves them to the real landing spot.
 -- They're drawn a little bigger than normal (Markers.Landing.HighGrow): that's the size the in-flight marker starts
 -- at, so on fire the rings carry on and shrink to normal as the ball comes down.
 -- Client-only and approximate (coarser sphere-casts than the server); the server's arc is the real one.
@@ -22,8 +22,6 @@ local DOTS = 26
 local CAST_STEP = 1 / 15
 local RECOMPUTE_INTERVAL = 1 / 15
 local FOLLOW_SHARPNESS = 18 -- dots and rings glide to new spots instead of jumping
-local DARK = Color3.fromRGB(28, 32, 58)
-local WHITE = Color3.new(1, 1, 1)
 local DOT_FADE = 0.3
 -- PROTOTYPE reach band (Config.Markers.ReachBand)
 local BAND_COLOR = Color3.fromRGB(225, 240, 255)
@@ -39,13 +37,10 @@ export type Preview = typeof(setmetatable(
 		Dots: { BasePart },
 		DotTargets: { Vector3 },
 		Rings: LandingMarker.Rings,
-		Label: TextLabel,
 		Landings: { [string]: Vector3 },
 		StartTarget: CFrame?,
 		EndTarget: CFrame?,
 		Shown: { [string]: CFrame }, -- where the band ends and the rings are drawn (eased toward their targets)
-		Bonus: number, -- bonus the label shows (0..1)
-		Active: boolean, -- the timing ring is running, so the live multiplier shows above the rings
 		Yaw: number,
 		Pitch: number,
 		Dirty: boolean,
@@ -75,27 +70,6 @@ function TrajectoryPreview.new(cannon: Model, rig: CannonAim.Rig): Preview
 	folder.Name = "ShotPreview"
 	local rings = LandingMarker.newRings(folder)
 
-	-- the live multiplier, shown above the rings during the timing ring
-	local gui = Instance.new("BillboardGui")
-	gui.Size = UDim2.fromOffset(70, 30)
-	gui.StudsOffsetWorldSpace = Vector3.new(0, 5, 0)
-	gui.AlwaysOnTop = true
-	gui.LightInfluence = 0
-	gui.Enabled = false
-	gui.Parent = rings.Anchor
-	local label = Instance.new("TextLabel")
-	label.BackgroundTransparency = 1
-	label.Size = UDim2.fromScale(1, 1)
-	label.Font = Enum.Font.FredokaOne
-	label.TextScaled = true
-	label.TextColor3 = WHITE
-	label.Text = Config.bonusText(1)
-	label.Parent = gui
-	local stroke = Instance.new("UIStroke")
-	stroke.Color = DARK
-	stroke.Thickness = 1.5
-	stroke.Parent = label
-
 	local self = setmetatable({
 		Rig = rig,
 		Cannon = cannon,
@@ -103,13 +77,10 @@ function TrajectoryPreview.new(cannon: Model, rig: CannonAim.Rig): Preview
 		Dots = {},
 		DotTargets = {},
 		Rings = rings,
-		Label = label,
 		Landings = {},
 		StartTarget = nil,
 		EndTarget = nil,
 		Shown = {},
-		Bonus = 1,
-		Active = false,
 		Yaw = 0,
 		Pitch = 0,
 		Dirty = true,
@@ -148,13 +119,6 @@ function TrajectoryPreview.update(self: Preview, yaw: number, pitch: number)
 		self.Yaw, self.Pitch = yaw, pitch
 		self.Dirty = true
 	end
-end
-
--- The live bonus (0..1) for the label above the rings. The tier colour is accepted for the caller's sake but the
--- rings stay white.
-function TrajectoryPreview.setBonus(self: Preview, bonus: number, _color: Color3?)
-	self.Bonus = math.clamp(bonus, 0, 1)
-	self.Active = true
 end
 
 -- Where the x1 ("Start") or full-bonus ("End") shot lands for the current aim, if computed yet.
@@ -257,9 +221,6 @@ function TrajectoryPreview._step(self: Preview, dt: number)
 		self.Rings.place(ground, spot.LookVector, radius * (1 + Config.Markers.Landing.HighGrow))
 		self.Rings.setVisible(true)
 	end
-	local gui = self.Label.Parent :: BillboardGui
-	gui.Enabled = self.Active
-	self.Label.Text = Config.bonusText(self.Bonus)
 
 	local band = self.Band
 	local a, b = shown.Start, shown.End
