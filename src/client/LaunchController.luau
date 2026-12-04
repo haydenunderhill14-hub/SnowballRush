@@ -233,9 +233,9 @@ local function onFire(data)
 		CameraRig.punchFov(CAMERA.FireFov * blast)
 		-- pin the landing spot for the whole flight, so a far shot never leaves you guessing
 		clearMarker()
-		local tier = Config.Tiers[data.Tier] or Config.Tiers.Ok
-		local flat = (data.LandPosition - data.Origin) * Vector3.new(1, 0, 1)
-		marker = LandingMarker.show(data.LandPosition, data.LandNormal, radius, tier.Color, math.floor(flat.Magnitude))
+		marker = LandingMarker.show(data.LandPosition, data.LandNormal, radius, function()
+			return if ball and ball.Parent then ball.Position else nil
+		end)
 		local lastPos: Vector3 = data.Origin
 		CameraRig.follow(function()
 			if ball and ball.Parent then

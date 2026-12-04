@@ -149,6 +149,15 @@ local LaunchConfig = {
 		-- PROTOTYPE (2026-12-03): a faint strip on the ground from the +0% landing to the +20% landing, so the whole
 		-- reach shows while aiming; the live ring slides along it during the timing ring. false = rings only.
 		ReachBand = true,
+		-- The in-flight landing marker: two white rings centred on the spot. Sizes are shares of the outer ring, whose
+		-- normal diameter is OuterScale ball diameters (or the distance-based marker size, if bigger).
+		Landing = {
+			OuterScale = 2, -- outer ring: twice the ball's width
+			InnerShare = 0.5, -- inner ring: half the outer ring
+			LineWidth = 0.1, -- ring line thickness, as a share of the outer radius
+			HighGrow = 0.6, -- up to 60% bigger while the ball is at its highest, shrinking as it comes down
+			Transparency = 0.1,
+		},
 	},
 
 	Camera = {
