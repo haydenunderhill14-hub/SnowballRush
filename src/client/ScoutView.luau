@@ -14,6 +14,7 @@ local FONT = Enum.Font.FredokaOne
 local DARK = Color3.fromRGB(28, 32, 58)
 local AIM_SHARPNESS = 6
 local SCOUT_SHARPNESS = 3.5 -- slower glide for the long trip to the landing area
+local bindCount = 0
 
 local LOOK_KEYS = {
 	[Enum.KeyCode.Q] = true,
@@ -100,20 +101,24 @@ function ScoutView.start(aimShot: () -> CFrame, preview: Preview): Handle
 		touchGui = buildTouchButton(press, release)
 	end
 
-	table.insert(connections, RunService.RenderStepped:Connect(function()
+	-- after the aim (Camera - 10) and the preview (Camera - 9), before the camera (Camera + 1): same-frame aim
+	bindCount += 1
+	local bindName = "ScoutView" .. bindCount
+	RunService:BindToRenderStep(bindName, Enum.RenderPriority.Camera.Value - 8, function()
 		local scout = if held > 0 then preview:scoutShot() else nil
 		if scout then
 			CameraRig.shot(scout, SCOUT_SHARPNESS)
 		else
 			CameraRig.shot(aimShot(), AIM_SHARPNESS)
 		end
-	end))
+	end)
 
 	local stopped = false
 	return {
 		stop = function()
 			if stopped then return end
 			stopped = true
+			RunService:UnbindFromRenderStep(bindName)
 			for _, c in connections do
 				c:Disconnect()
 			end

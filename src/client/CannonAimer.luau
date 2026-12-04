@@ -46,6 +46,7 @@ type Preview = {
 }
 
 local CAN_TILT = AIM.PitchMax > AIM.PitchMin
+local aimBindCount = 0
 
 local function hintText(): string
 	local last = UserInputService:GetLastInputType()
@@ -173,9 +174,8 @@ local function aimShot(rig: CannonAim.Rig, size: number, yaw: number, pitch: num
 	-- high enough to see over the lobby edge down onto the slope where the rings are
 	local camPos = rig.Trunnion - flat * size * 1.1 + Vector3.yAxis * size * 1.3 + right * size * 0.45
 	local landing = preview:landing("End")
-	-- Look a quarter of the way to the landing. The landing is only recomputed ~15 times a second, so take just
-	-- its distance and height from it and the direction from the live aim: the camera then turns smoothly with
-	-- the cannon instead of stepping each time the landing updates.
+	-- Look a quarter of the way to the landing. Take just its distance and height from the (coarse, slightly
+	-- steppy) ground search and the direction from the live aim, so the camera turns smoothly with the cannon.
 	local focus = origin + flat * size * 3
 	if landing then
 		local offset = landing - origin
@@ -216,7 +216,12 @@ function CannonAimer.start(cannon: Model, data, preview: Preview): Handle
 		title.TextColor3 = Color3.fromRGB(255, 190, 80)
 	end
 
-	table.insert(connections, RunService.RenderStepped:Connect(function(dt)
+	-- A bound render step, not RenderStepped: each frame the aim moves first, then the shot preview
+	-- (Camera - 9), the camera shot (ScoutView, Camera - 8) and the camera (Camera + 1), all on the same aim.
+	-- RenderStepped runs after every bound step, so the preview and camera drew last frame's aim.
+	aimBindCount += 1
+	local bindName = "CannonAim" .. aimBindCount
+	RunService:BindToRenderStep(bindName, Enum.RenderPriority.Camera.Value - 10, function(dt: number)
 		if locked then return end
 		local raw = readStick()
 		input += (raw - input) * (1 - math.exp(-AIM.InputSmoothing * dt))
@@ -237,7 +242,7 @@ function CannonAimer.start(cannon: Model, data, preview: Preview): Handle
 		if changed and os.clock() - lastSent >= 1 / AIM.SendRate then
 			send(false)
 		end
-	end))
+	end)
 
 	table.insert(connections, UserInputService.InputBegan:Connect(function(io, processed)
 		if locked then return end
@@ -282,6 +287,7 @@ function CannonAimer.start(cannon: Model, data, preview: Preview): Handle
 		stop = function()
 			if stopped then return end
 			stopped = true
+			RunService:UnbindFromRenderStep(bindName)
 			for _, c in connections do
 				c:Disconnect()
 			end

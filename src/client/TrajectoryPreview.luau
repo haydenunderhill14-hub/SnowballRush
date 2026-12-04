@@ -5,6 +5,10 @@
 -- They're drawn a little bigger than normal (Markers.Landing.HighGrow): that's the size the in-flight marker starts
 -- at, so on fire the rings carry on and shrink to normal as the ball comes down.
 -- Client-only and approximate (coarser sphere-casts than the server); the server's arc is the real one.
+-- Smoothness: the arc is recomputed every frame the aim moves (a landing search is ~0.03 ms), and the dots and
+-- rings sit exactly on the live arc. Only the arc's length (landing time) and the ground tilt are eased, which
+-- hides the small steps of the coarse ground search. (Was: recompute 15x a second and let each dot chase its new
+-- spot, which moved in pulses: 19 14 10 8 6 then jump again, studs/s.)
 local Players = game:GetService("Players")
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local RunService = game:GetService("RunService")
@@ -19,9 +23,11 @@ local TrajectoryPreview = {}
 TrajectoryPreview.__index = TrajectoryPreview
 
 local DOTS = 26
-local CAST_STEP = 1 / 15
-local RECOMPUTE_INTERVAL = 1 / 15
-local FOLLOW_SHARPNESS = 18 -- dots and rings glide to new spots instead of jumping
+local CAST_STEP = 1 / 30 -- seconds of flight per sphere-cast in the ground search
+local LENGTH_SHARPNESS = 20 -- how fast the arc's length and the ground tilt ease to new values (per second)
+-- the preview's place in each frame: after the aim (CannonAimer, Camera - 10), before the camera shot and camera
+local PRIORITY = Enum.RenderPriority.Camera.Value - 9
+local bindCount = 0
 local DOT_FADE = 0.3
 -- PROTOTYPE reach band (Config.Markers.ReachBand)
 local BAND_COLOR = Color3.fromRGB(225, 240, 255)
@@ -35,7 +41,6 @@ export type Preview = typeof(setmetatable(
 		Cannon: Model,
 		Folder: Folder,
 		Dots: { BasePart },
-		DotTargets: { Vector3 },
 		Rings: LandingMarker.Rings,
 		Landings: { [string]: Vector3 },
 		StartTarget: CFrame?,
@@ -44,10 +49,16 @@ export type Preview = typeof(setmetatable(
 		Yaw: number,
 		Pitch: number,
 		Dirty: boolean,
-		LastCompute: number,
 		Placed: boolean,
-		Conn: RBXScriptConnection?,
+		BindName: string?,
 		Band: BasePart?,
+		-- the full-bonus arc for the current aim, and its eased length and landing tilt
+		ArcOrigin: Vector3?,
+		ArcVelocity: Vector3?,
+		EndTime: number,
+		EndNormal: Vector3,
+		ShownTime: number,
+		ShownNormal: Vector3,
 	},
 	TrajectoryPreview
 ))
@@ -75,7 +86,6 @@ function TrajectoryPreview.new(cannon: Model, rig: CannonAim.Rig): Preview
 		Cannon = cannon,
 		Folder = folder,
 		Dots = {},
-		DotTargets = {},
 		Rings = rings,
 		Landings = {},
 		StartTarget = nil,
@@ -84,9 +94,14 @@ function TrajectoryPreview.new(cannon: Model, rig: CannonAim.Rig): Preview
 		Yaw = 0,
 		Pitch = 0,
 		Dirty = true,
-		LastCompute = -math.huge,
 		Placed = false,
-		Conn = nil,
+		BindName = nil,
+		ArcOrigin = nil,
+		ArcVelocity = nil,
+		EndTime = 0,
+		EndNormal = Vector3.yAxis,
+		ShownTime = 0,
+		ShownNormal = Vector3.yAxis,
 	}, TrajectoryPreview)
 
 	for i = 1, DOTS do
@@ -107,15 +122,18 @@ function TrajectoryPreview.new(cannon: Model, rig: CannonAim.Rig): Preview
 	end
 	folder.Parent = workspace
 
-	self.Conn = RunService.RenderStepped:Connect(function(dt)
+	bindCount += 1
+	local bindName = "ShotPreview" .. bindCount
+	self.BindName = bindName
+	RunService:BindToRenderStep(bindName, PRIORITY, function(dt: number)
 		self:_step(dt)
 	end)
 	return self
 end
 
--- Aim to preview, in degrees from rest. Cheap to call every frame; the arc is recomputed a few times a second.
+-- Aim to preview, in degrees from rest. Call every frame; the arc is recomputed on frames the aim moved.
 function TrajectoryPreview.update(self: Preview, yaw: number, pitch: number)
-	if math.abs(yaw - self.Yaw) > 0.02 or math.abs(pitch - self.Pitch) > 0.02 then
+	if yaw ~= self.Yaw or pitch ~= self.Pitch then
 		self.Yaw, self.Pitch = yaw, pitch
 		self.Dirty = true
 	end
@@ -173,28 +191,30 @@ function TrajectoryPreview._compute(self: Preview)
 	self.Landings.Start = startPos
 	local t, endPos, endNormal, origin, velocity = cast(self, params, 1)
 	self.Landings.End = endPos
-	local gravity = Vector3.new(0, -workspace.Gravity * Config.FlightGravityScale, 0)
-	for i = 1, DOTS do
-		self.DotTargets[i] = LaunchTrajectory.positionAt(origin, velocity, gravity, t * i / (DOTS + 1))
-	end
+	self.ArcOrigin, self.ArcVelocity = origin, velocity
+	self.EndTime, self.EndNormal = t, endNormal
 	self.StartTarget = groundCFrame(startPos, startNormal)
 	self.EndTarget = groundCFrame(endPos, endNormal)
 end
 
 function TrajectoryPreview._step(self: Preview, dt: number)
-	local now = os.clock()
-	if self.Dirty and now - self.LastCompute >= RECOMPUTE_INTERVAL then
+	if self.Dirty then
 		self.Dirty = false
-		self.LastCompute = now
 		self:_compute()
 	end
-	if not self.DotTargets[1] then return end
+	local origin, velocity = self.ArcOrigin, self.ArcVelocity
+	if not (origin and velocity) then return end
 
-	-- first placement snaps; after that everything glides
-	local k = if self.Placed then 1 - math.exp(-FOLLOW_SHARPNESS * dt) else 1
+	-- first placement snaps; after that the arc's length and the landing tilt ease (the aim itself is never eased)
+	local k = if self.Placed then 1 - math.exp(-LENGTH_SHARPNESS * dt) else 1
+	self.ShownTime += (self.EndTime - self.ShownTime) * k
+	local normal = self.ShownNormal:Lerp(self.EndNormal, k)
+	self.ShownNormal = if normal.Magnitude > 1e-3 then normal.Unit else self.EndNormal
+
+	local gravity = Vector3.new(0, -workspace.Gravity * Config.FlightGravityScale, 0)
 	local camPos = workspace.CurrentCamera.CFrame.Position
 	for i, dot in self.Dots do
-		local pos = dot.Position:Lerp(self.DotTargets[i], k)
+		local pos = LaunchTrajectory.positionAt(origin, velocity, gravity, self.ShownTime * i / (DOTS + 1))
 		-- grow with distance so far dots stay readable
 		local size = math.clamp((pos - camPos).Magnitude * 0.01, 0.5, 2.4)
 		dot.Size = Vector3.one * size
@@ -203,15 +223,15 @@ function TrajectoryPreview._step(self: Preview, dt: number)
 	end
 
 	local shown = self.Shown
-	local function glide(name: string, target: CFrame?)
-		if not target then return end
-		local current = shown[name]
-		shown[name] = if current then current:Lerp(target, k) else target
+	-- the rings sit at the end of the drawn arc, on the x2 landing (through the timing ring too: no sliding)
+	local landing = groundCFrame(LaunchTrajectory.positionAt(origin, velocity, gravity, self.ShownTime), self.ShownNormal)
+	shown.Rings = landing
+	shown.End = landing
+	local start = self.StartTarget
+	if start then
+		local current = shown.Start
+		shown.Start = if current then current:Lerp(start, k) else start
 	end
-	glide("Start", self.StartTarget)
-	glide("End", self.EndTarget)
-	-- the rings stay on the x2 landing, through the timing ring too (they don't slide with the needle)
-	glide("Rings", self.EndTarget)
 
 	local spot = shown.Rings
 	if spot then
@@ -243,9 +263,9 @@ end
 -- Clean up. The rings go at once (on fire the in-flight marker takes over at the same spot and size); the arc and
 -- band fade out.
 function TrajectoryPreview.destroy(self: Preview)
-	if self.Conn then
-		self.Conn:Disconnect()
-		self.Conn = nil
+	if self.BindName then
+		RunService:UnbindFromRenderStep(self.BindName)
+		self.BindName = nil
 	end
 	self.Rings.destroy()
 	local info = TweenInfo.new(0.25, Enum.EasingStyle.Quad)
