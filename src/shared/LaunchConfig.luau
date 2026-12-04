@@ -45,7 +45,8 @@ local LaunchConfig = {
 	-- The server clamps whatever the client reports to these ranges.
 	Aim = {
 		-- Straight ahead at rest is always a good shot. Left/right turns; tilt (prototype) shortens or lengthens the shot.
-		YawRange = 12, -- the most any cannon turns left or right; each cannon is also limited by the slope
+		YawRange = 12, -- the most any cannon turns left or right when level; each cannon is also limited by the slope
+		YawRangeTilted = 24, -- ...widening to this at full downward tilt (shorter shots can turn further, still fitted to the slope)
 		EdgeMargin = 24, -- even a Perfect shot lands at least this far (plus the ball's radius) inside the walls
 		SoftStop = 3, -- degrees before a turn limit where turning slows down, so the stop feels soft
 		-- PROTOTYPE (2026-12-03): tilt back on, down only, so players can drop a shot short onto a nearer target.

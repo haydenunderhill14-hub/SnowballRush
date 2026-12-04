@@ -1,6 +1,7 @@
 -- Aim phase: turn the cannon left/right, watch the arc preview, then press to light the fuse.
 -- Aiming is optional: the cannon starts straight, and lighting it straight away is always a good shot.
--- Each cannon's turn is limited (rig.YawMin/YawMax) so no shot reaches the walls; turning slows near a limit.
+-- Each cannon's turn is limited so no shot reaches the walls, and a lower tilt may turn further (rig.YawTable,
+-- CannonAim.yawLimits); turning slows near a limit.
 -- Keys: A/D or arrows turn. Gamepad: left stick (or d-pad). Mouse or touch: drag to aim.
 -- Tilt (W/S, stick/drag up-down) only works when Config.Aim allows a pitch range (off for now; a future upgrade).
 -- Lock in with Space / Enter / gamepad A, or a quick click or tap. Aim is sent to the server a few times a
@@ -191,7 +192,7 @@ function CannonAimer.start(cannon: Model, data, preview: Preview): Handle
 	local ui = buildUi()
 	local t0 = os.clock()
 	local yaw, pitch = 0, 0 -- starts straight: a quick press fires a good, safe shot
-	local yawLo, yawHi = CannonAim.yawLimits(rig)
+
 	local input = Vector2.zero -- smoothed key / stick input
 	local locked = false
 	local stopped = false
@@ -219,8 +220,11 @@ function CannonAimer.start(cannon: Model, data, preview: Preview): Handle
 		if locked then return end
 		local raw = readStick()
 		input += (raw - input) * (1 - math.exp(-AIM.InputSmoothing * dt))
+		-- tilt first: how far the cannon may turn depends on it (lower = further)
+		pitch = math.clamp(pitch + input.Y * AIM.PitchSpeed * dt, AIM.PitchMin, AIM.PitchMax)
+		local yawLo, yawHi = CannonAim.yawLimits(rig, pitch)
 		yaw = softTurn(yaw, input.X * AIM.YawSpeed * dt, yawLo, yawHi)
-		yaw, pitch = CannonAim.clamp(yaw, pitch + input.Y * AIM.PitchSpeed * dt, rig)
+		yaw, pitch = CannonAim.clamp(yaw, pitch, rig) -- raising the barrel near a limit eases the turn back in
 
 		CannonPose.setAim(cannon, yaw, pitch)
 		preview:update(yaw, pitch)
@@ -257,6 +261,7 @@ function CannonAimer.start(cannon: Model, data, preview: Preview): Handle
 		pointer.Moved = math.max(pointer.Moved, (p - pointer.Start).Magnitude)
 		if pointer.Moved > TAP_MAX_MOVE then
 			-- drag right turns right (and, with tilt unlocked, drag up raises the barrel)
+			local yawLo, yawHi = CannonAim.yawLimits(rig, pitch)
 			yaw = softTurn(yaw, delta.X * AIM.DragSensitivity, yawLo, yawHi)
 			local tilt = if CAN_TILT then -delta.Y * AIM.DragSensitivity else 0
 			yaw, pitch = CannonAim.clamp(yaw, pitch + tilt, rig)

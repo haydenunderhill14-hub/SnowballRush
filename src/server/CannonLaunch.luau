@@ -90,7 +90,9 @@ local function rigCannon()
 		then CannonFuse.tipPosition(fuseModel)
 		else muzzleSnow.Position - dir * Config.FuseBack + up * Config.FuseUp)
 	fitAimToSlope()
-	print(string.format("[CannonLaunch] using %s, turn %.1f..%.1f deg", cannon.Name, rig.YawMin or 0, rig.YawMax or 0))
+	local lowLo, lowHi = CannonAim.yawLimits(rig, Config.Aim.PitchMin)
+	print(string.format("[CannonLaunch] using %s, turn %.1f..%.1f deg level, %.1f..%.1f at full tilt", cannon.Name,
+		rig.YawMin or 0, rig.YawMax or 0, lowLo, lowHi))
 end
 
 local function standCFrame(player: Player): CFrame?

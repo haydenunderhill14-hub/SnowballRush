@@ -9,10 +9,11 @@ export type Rig = {
 	Trunnion: Vector3, -- the point the barrel tilts around
 	Muzzle: Vector3, -- rest launch origin, just past the bore
 	Direction: Vector3, -- rest launch direction (unit)
-	-- How far this cannon may turn each way (degrees, YawMin <= 0 <= YawMax). Set by the server with
-	-- CannonAim.fitYawToSlope so even the longest shot lands inside the slope; nil = the full Aim.YawRange.
+	-- How far this cannon may turn each way when level (degrees, YawMin <= 0 <= YawMax), and at each tilt (YawTable,
+	-- highest tilt first). Set by the server with CannonAim.fitYawToSlope; nil = the full range.
 	YawMin: number?,
 	YawMax: number?,
+	YawTable: { { Pitch: number, Min: number, Max: number } }?,
 }
 
 local CannonAim = {}
@@ -38,19 +39,45 @@ function CannonAim.buildRig(cannon: Model): Rig?
 	}
 end
 
--- The turn range for a cannon: its own fitted limits if it has them, else the full Aim.YawRange.
-function CannonAim.yawLimits(rig: Rig?): (number, number)
-	local range = Config.Aim.YawRange
-	local lo = if rig and rig.YawMin then rig.YawMin else -range
-	local hi = if rig and rig.YawMax then rig.YawMax else range
+-- The turn range for a cannon at a tilt (degrees): interpolated from its fitted YawTable when it has one (a lower
+-- barrel may turn further), else its level YawMin / YawMax, else the full range for that tilt.
+function CannonAim.yawLimits(rig: Rig?, pitch: number?): (number, number)
+	local p = pitch or 0
+	local range = CannonAim.yawRangeAt(p)
+	local lo, hi = -range, range
+	local rows = rig and rig.YawTable
+	if rows and #rows > 0 then
+		-- rows run from the highest tilt down; find the pair around p
+		local a, b = rows[1], rows[#rows]
+		if p >= a.Pitch then
+			lo, hi = a.Min, a.Max
+		elseif p <= b.Pitch then
+			lo, hi = b.Min, b.Max
+		else
+			for i = 1, #rows - 1 do
+				local r1, r2 = rows[i], rows[i + 1]
+				if p <= r1.Pitch and p >= r2.Pitch then
+					local t = (r1.Pitch - p) / math.max(r1.Pitch - r2.Pitch, 1e-6)
+					lo = r1.Min + (r2.Min - r1.Min) * t
+					hi = r1.Max + (r2.Max - r1.Max) * t
+					break
+				end
+			end
+		end
+	elseif rig then
+		lo = rig.YawMin or lo
+		hi = rig.YawMax or hi
+	end
 	return math.max(lo, -range), math.min(hi, range)
 end
 
 -- Keeps an aim inside the allowed ranges. The server runs every reported aim through this, with the rig.
+-- The pitch is clamped first, since how far the cannon may turn depends on it.
 function CannonAim.clamp(yaw: number, pitch: number, rig: Rig?): (number, number)
 	local aim = Config.Aim
-	local lo, hi = CannonAim.yawLimits(rig)
-	return math.clamp(yaw, lo, hi), math.clamp(pitch, aim.PitchMin, aim.PitchMax)
+	pitch = math.clamp(pitch, aim.PitchMin, aim.PitchMax)
+	local lo, hi = CannonAim.yawLimits(rig, pitch)
+	return math.clamp(yaw, lo, hi), pitch
 end
 
 local function rotateAbout(point: Vector3, axis: Vector3, angle: number): CFrame
@@ -86,43 +113,66 @@ function CannonAim.power(pitch: number): number
 	return 1 + (aim.TiltPower - 1) * t
 end
 
--- Works out how far a cannon may turn each way so that even the strongest shot (full bonus, any allowed
--- tilt) lands where `isSafe` says it's fine, e.g. inside the slope with room to spare. Fills in
--- rig.YawMin / rig.YawMax. Steps outward from straight and stops at the first unsafe landing, so the
--- straight shot is always allowed.
+-- The most a cannon may turn either way at a tilt: Aim.YawRange level, widening to Aim.YawRangeTilted at full
+-- downward tilt (a lower barrel lands shorter, so it can turn further before a shot gets near the walls).
+function CannonAim.yawRangeAt(pitch: number): number
+	local aim = Config.Aim
+	local wide = aim.YawRangeTilted or aim.YawRange
+	if aim.PitchMin >= 0 or pitch >= 0 then
+		return aim.YawRange
+	end
+	local t = math.clamp(pitch / aim.PitchMin, 0, 1)
+	return aim.YawRange + (wide - aim.YawRange) * t
+end
+
+-- Works out how far a cannon may turn each way, at each tilt, so that even the strongest shot (full bonus) lands
+-- where `isSafe` says it's fine, e.g. inside the slope with room to spare. Fills in rig.YawTable (one row per
+-- FIT_PITCH_STEP degrees of tilt, highest tilt first) and rig.YawMin / rig.YawMax (the level limits).
+-- Each side steps outward from the last safe yaw and stops at the first unsafe landing, so the straight shot is
+-- always allowed. Lower tilts start from the limit found one row up, which keeps the fit cheap.
+local FIT_PITCH_STEP = 1
+local FIT_YAW_STEP = 0.5
 function CannonAim.fitYawToSlope(rig: Rig, params: RaycastParams, isSafe: (Vector3) -> boolean)
 	local LaunchTrajectory = require(script.Parent.LaunchTrajectory)
 	local speed = Config.BaseLaunchSpeed * Config.multiplierForBonus(1) -- the strongest possible shot (before tilt)
 	local gravity = Vector3.new(0, -workspace.Gravity * Config.FlightGravityScale, 0)
 	local radius = Config.BallStartSize / 2
-	local pitches = { Config.Aim.PitchMin, Config.Aim.PitchMax }
-	local STEP = 0.5
+	local aim = Config.Aim
 
-	local function safeAt(yaw: number): boolean
-		for _, pitch in pitches do
-			local origin, direction = CannonAim.launch(rig, yaw, pitch)
-			local _, landing = LaunchTrajectory.findLanding(
-				origin, direction * speed * CannonAim.power(pitch), gravity, radius, params, Config.MaxFlightTime, 1 / 30)
-			if not isSafe(landing) then
-				return false
-			end
-		end
-		return true
+	local function safeAt(yaw: number, pitch: number): boolean
+		local origin, direction = CannonAim.launch(rig, yaw, pitch)
+		local _, landing = LaunchTrajectory.findLanding(
+			origin, direction * speed * CannonAim.power(pitch), gravity, radius, params, Config.MaxFlightTime, 1 / 30)
+		return isSafe(landing)
 	end
 
-	local function reach(side: number): number
-		local limit = 0
-		local yaw = STEP
-		while yaw <= Config.Aim.YawRange + 1e-6 do
-			if not safeAt(side * yaw) then break end
-			limit = yaw
-			yaw += STEP
+	-- the furthest safe turn to one side at this tilt, searching from `from` (a guess, e.g. the row above's limit)
+	local function reach(side: number, pitch: number, from: number): number
+		local cap = CannonAim.yawRangeAt(pitch)
+		local yaw = math.min(from, cap)
+		-- the guess may be unsafe at this tilt: step back in until it isn't (0 is always allowed)
+		while yaw > 0 and not safeAt(side * yaw, pitch) do
+			yaw = math.max(yaw - FIT_YAW_STEP, 0)
 		end
-		return limit
+		while yaw + FIT_YAW_STEP <= cap + 1e-6 and safeAt(side * (yaw + FIT_YAW_STEP), pitch) do
+			yaw += FIT_YAW_STEP
+		end
+		return yaw
 	end
 
-	rig.YawMax = reach(1)
-	rig.YawMin = -reach(-1)
+	local rows = {}
+	local right, left = 0, 0
+	local pitch = aim.PitchMax
+	while true do
+		right = reach(1, pitch, right)
+		left = reach(-1, pitch, left)
+		table.insert(rows, { Pitch = pitch, Min = -left, Max = right })
+		if pitch <= aim.PitchMin + 1e-6 then break end
+		pitch = math.max(pitch - FIT_PITCH_STEP, aim.PitchMin)
+	end
+	rig.YawTable = rows
+	rig.YawMax = rows[1].Max
+	rig.YawMin = rows[1].Min
 end
 
 return CannonAim
