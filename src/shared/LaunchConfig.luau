@@ -83,7 +83,8 @@ local LaunchConfig = {
 	-- full bonus within FullWithin degrees of Center, falling evenly to none at ZeroAt degrees away.
 	QTEBonus = {
 		Center = 165, -- middle of the Perfect zone
-		FullWithin = 14, -- (was 10) a slightly wider +20% window
+		FullWithin = 6, -- x2 window. With rounding to the nearest 0.1, x2 shows within about 10 deg each side (was 14 -> 18 deg,
+		-- which made x2 easier to hit than any other multiplier; 2026-12-04)
 		ZeroAt = 95, -- the outer edges of the Good zones
 		Steps = 10, -- 10 steps: x1.0 to x2.0 in 0.1 steps (was 20 steps of 1%)
 		MaxMultiplier = 2, -- launch speed at the full bonus: x2 (was 1.2)
@@ -94,7 +95,7 @@ local LaunchConfig = {
 	QTESlow = {
 		HalfWidth = 20, -- 145 to 185 degrees
 		Ease = 8,
-		SpeedScale = 0.6, -- about 200 degrees per second
+		SpeedScale = 0.7, -- about 230 degrees per second (was 0.6)
 	},
 	Tiers = TIERS,
 	-- How much the launch reacts to the multiplier, so a better press feels better.
