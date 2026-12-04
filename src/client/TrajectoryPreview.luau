@@ -1,7 +1,7 @@
 -- Shot preview while aiming: a dotted arc for the strongest shot, and the landing marker (two white rings, drawn
 -- by LandingMarker.newRings) on the ground where the shot would land.
--- While aiming the rings sit on the x2 (full bonus) landing. During the timing ring they slide with the needle to
--- wherever the current multiplier would land (setBonus), with the live multiplier above them.
+-- The rings sit on the x2 (full bonus) landing and stay there through the timing ring, which only adds the live
+-- multiplier above them (setBonus). On fire the flight marker moves them to the real landing spot.
 -- They're drawn a little bigger than normal (Markers.Landing.HighGrow): that's the size the in-flight marker starts
 -- at, so on fire the rings carry on and shrink to normal as the ball comes down.
 -- Client-only and approximate (coarser sphere-casts than the server); the server's arc is the real one.
@@ -22,7 +22,6 @@ local DOTS = 26
 local CAST_STEP = 1 / 15
 local RECOMPUTE_INTERVAL = 1 / 15
 local FOLLOW_SHARPNESS = 18 -- dots and rings glide to new spots instead of jumping
-local SLIDE_SHARPNESS = 14 -- how closely the rings follow the needle
 local DARK = Color3.fromRGB(28, 32, 58)
 local WHITE = Color3.new(1, 1, 1)
 local DOT_FADE = 0.3
@@ -44,11 +43,9 @@ export type Preview = typeof(setmetatable(
 		Landings: { [string]: Vector3 },
 		StartTarget: CFrame?,
 		EndTarget: CFrame?,
-		StepTargets: { CFrame }?, -- landing spot for each bonus step, 0 .. Steps (computed when the ring starts)
 		Shown: { [string]: CFrame }, -- where the band ends and the rings are drawn (eased toward their targets)
-		Bonus: number, -- bonus the rings show (0..1)
-		ShownBonus: number, -- where the rings are along the steps (eased)
-		Active: boolean, -- the timing ring is running, so the rings follow the needle
+		Bonus: number, -- bonus the label shows (0..1)
+		Active: boolean, -- the timing ring is running, so the live multiplier shows above the rings
 		Yaw: number,
 		Pitch: number,
 		Dirty: boolean,
@@ -110,10 +107,8 @@ function TrajectoryPreview.new(cannon: Model, rig: CannonAim.Rig): Preview
 		Landings = {},
 		StartTarget = nil,
 		EndTarget = nil,
-		StepTargets = nil,
 		Shown = {},
 		Bonus = 1,
-		ShownBonus = 1,
 		Active = false,
 		Yaw = 0,
 		Pitch = 0,
@@ -152,18 +147,14 @@ function TrajectoryPreview.update(self: Preview, yaw: number, pitch: number)
 	if math.abs(yaw - self.Yaw) > 0.02 or math.abs(pitch - self.Pitch) > 0.02 then
 		self.Yaw, self.Pitch = yaw, pitch
 		self.Dirty = true
-		self.StepTargets = nil
 	end
 end
 
--- Slide the rings to where this bonus (0..1) lands. The tier colour is accepted for the caller's sake but the
+-- The live bonus (0..1) for the label above the rings. The tier colour is accepted for the caller's sake but the
 -- rings stay white.
 function TrajectoryPreview.setBonus(self: Preview, bonus: number, _color: Color3?)
 	self.Bonus = math.clamp(bonus, 0, 1)
-	if not self.Active then
-		self.Active = true
-		self.ShownBonus = self.Bonus
-	end
+	self.Active = true
 end
 
 -- Where the x1 ("Start") or full-bonus ("End") shot lands for the current aim, if computed yet.
@@ -226,31 +217,6 @@ function TrajectoryPreview._compute(self: Preview)
 	self.EndTarget = groundCFrame(endPos, endNormal)
 end
 
--- Every bonus step's landing, for the rings to follow the needle. Only needed once the aim is locked.
-function TrajectoryPreview._computeSteps(self: Preview)
-	local params = castParams(self)
-	local steps = Config.QTEBonus.Steps
-	local targets = {}
-	for i = 0, steps do
-		local _, pos, normal = cast(self, params, i / steps)
-		targets[i + 1] = groundCFrame(pos, normal)
-	end
-	self.StepTargets = targets
-end
-
--- Where the rings go for a bonus, between the computed steps.
-function TrajectoryPreview._liveTarget(self: Preview, bonus: number): CFrame?
-	local targets = self.StepTargets
-	if not targets then
-		-- not computed yet: use the end of the range
-		return self.EndTarget
-	end
-	local x = bonus * (#targets - 1) + 1
-	local i = math.clamp(math.floor(x), 1, #targets)
-	local j = math.min(i + 1, #targets)
-	return targets[i]:Lerp(targets[j], x - i)
-end
-
 function TrajectoryPreview._step(self: Preview, dt: number)
 	local now = os.clock()
 	if self.Dirty and now - self.LastCompute >= RECOMPUTE_INTERVAL then
@@ -259,10 +225,6 @@ function TrajectoryPreview._step(self: Preview, dt: number)
 		self:_compute()
 	end
 	if not self.DotTargets[1] then return end
-	-- the timing ring is running: make sure every step is known (the aim is locked by now)
-	if self.Active and not self.StepTargets then
-		self:_computeSteps()
-	end
 
 	-- first placement snaps; after that everything glides
 	local k = if self.Placed then 1 - math.exp(-FOLLOW_SHARPNESS * dt) else 1
@@ -282,11 +244,10 @@ function TrajectoryPreview._step(self: Preview, dt: number)
 		local current = shown[name]
 		shown[name] = if current then current:Lerp(target, k) else target
 	end
-	self.ShownBonus += (self.Bonus - self.ShownBonus) * (1 - math.exp(-SLIDE_SHARPNESS * dt))
 	glide("Start", self.StartTarget)
 	glide("End", self.EndTarget)
-	-- the rings: on the x2 landing while aiming, then following the needle during the timing ring
-	glide("Rings", if self.Active then self:_liveTarget(self.ShownBonus) else self.EndTarget)
+	-- the rings stay on the x2 landing, through the timing ring too (they don't slide with the needle)
+	glide("Rings", self.EndTarget)
 
 	local spot = shown.Rings
 	if spot then

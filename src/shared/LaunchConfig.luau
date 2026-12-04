@@ -146,8 +146,8 @@ local LaunchConfig = {
 		MinSize = 4.5, -- a bit under the ball (6), so a close ring is a precise aim point
 		MaxSize = 60,
 		-- PROTOTYPE (2026-12-03): a faint strip on the ground from the x1 landing to the x2 landing, so the whole
-		-- reach shows while aiming; the white landing rings slide along it during the timing ring. false = rings only.
-		ReachBand = true,
+		-- reach shows while aiming. false = rings only.
+		ReachBand = false, -- off 2026-12-04: Hayden wants the landing marker to stay put, without the moving strip
 		-- The landing marker (while aiming, during the timing ring and in flight): two white rings centred on the spot.
 		-- Sizes are shares of the outer ring, whose normal diameter is OuterScale ball diameters (or the
 		-- distance-based marker size, if bigger).

@@ -157,15 +157,21 @@ function LandingMarker.show(position: Vector3, normal: Vector3, radius: number, 
 	gui.Parent = Players.LocalPlayer:WaitForChild("PlayerGui")
 
 	local highest = 0 -- highest the ball has been above the spot so far
+	local current = math.huge -- the outer radius drawn last frame
 	local function step()
 		local camera = workspace.CurrentCamera
 		-- bigger while the ball is high (the same size the aim preview drew), easing down to normal as it lands
 		local ball = getBall and getBall()
 		local height = if ball then math.max((ball - ground):Dot(normal), 0) else 0
 		highest = math.max(highest, height)
-		local high = if highest > 0 then smoothstep(height / highest) else 0
+		-- until the ball has reached us (streaming), hold the full starting size
+		local high = if ball then (if highest > 0 then smoothstep(height / highest) else 0) else (if highest > 0 then 0 else 1)
 		local scale = 1 + style.HighGrow * high
-		rings.place(ground, normal, LandingMarker.normalRadius(radius, (ground - camera.CFrame.Position).Magnitude) * scale)
+		local target = LandingMarker.normalRadius(radius, (ground - camera.CFrame.Position).Magnitude) * scale
+		-- only ever shrink: the camera-distance part of the size grows when the chase cam pulls back near landing,
+		-- which made the rings swell just before touchdown
+		current = math.min(current, target)
+		rings.place(ground, normal, current)
 
 		-- off screen: pin a small pointer to the nearest edge; on screen the rings speak for themselves
 		local viewport = camera.ViewportSize
@@ -194,7 +200,20 @@ function LandingMarker.show(position: Vector3, normal: Vector3, radius: number, 
 			stopped = true
 			conn:Disconnect()
 			gui:Destroy()
-			rings.fadeOut(0.3)
+			-- keep shrinking as they fade, so the last thing they do is get smaller
+			local FADE = 0.3
+			local from = if current < math.huge then current else LandingMarker.normalRadius(radius, 0)
+			local start = os.clock()
+			local shrink
+			shrink = RunService.RenderStepped:Connect(function()
+				local t = math.min((os.clock() - start) / FADE, 1)
+				if t >= 1 or not rings.Anchor.Parent then
+					shrink:Disconnect()
+					return
+				end
+				rings.place(ground, normal, from * (1 - 0.5 * t))
+			end)
+			rings.fadeOut(FADE)
 		end,
 	}
 end
