@@ -143,9 +143,13 @@ local function showDistance(distance: number)
 	end)
 end
 
+local rollParams = RaycastParams.new()
+rollParams.FilterType = Enum.RaycastFilterType.Exclude
+
 -- Steering and a speed cap while our ball rolls. We own its physics once it lands.
 local function startRolling(ball: BasePart)
 	if rollConn then rollConn:Disconnect() end
+	rollParams.FilterDescendantsInstances = { ball.Parent or ball, player.Character or ball }
 	rollConn = RunService.Heartbeat:Connect(function(dt)
 		if not ball.Parent then
 			if rollConn then rollConn:Disconnect() end
@@ -179,6 +183,19 @@ local function startRolling(ball: BasePart)
 			v = v.Unit * (v.Magnitude + (Config.RollMaxSpeed - v.Magnitude) * math.min(1, 4 * dt))
 		end
 		ball.AssemblyLinearVelocity = v
+
+		-- Spin to match the movement (rolling without slipping). Steering changes the speed directly, so
+		-- without this the old spin lingers and only friction slowly drags it round: the ball spirals and
+		-- lags when switching A/D. In the air the spin is left alone.
+		local radius = ball.Size.X / 2
+		local hit = workspace:Raycast(ball.Position, Vector3.yAxis * -(radius + Config.SpinGroundCheck), rollParams)
+		if hit then
+			local n = hit.Normal
+			local along = v - n * v:Dot(n)
+			local target = n:Cross(along) / radius
+			local w = ball.AssemblyAngularVelocity
+			ball.AssemblyAngularVelocity = w + (target - w) * (1 - math.exp(-Config.SpinMatchRate * dt))
+		end
 	end)
 end
 

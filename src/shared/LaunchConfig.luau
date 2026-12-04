@@ -125,6 +125,9 @@ local LaunchConfig = {
 	-- Rolling
 	Downhill = Vector3.new(0, 0, 1), -- the slope runs along +Z; the chase cam faces this way once the ball lands
 	RollMaxSpeed = 140, -- caps physics speed so runs last long enough to steer
+	-- On the ground the spin follows the movement direction (no spiralling when switching A/D).
+	SpinMatchRate = 18, -- how fast the spin catches up (1/s); ~0.1 s to turn with a direction change
+	SpinGroundCheck = 1.5, -- studs below the ball that still count as "on the ground"
 	-- Steering sets a target sideways speed and eases the ball toward it, instead of pushing slowly against
 	-- its momentum, so it answers quickly and stops drifting when you let go. Downhill speed and the ball's
 	-- mass are untouched, so hits keep their weight.
