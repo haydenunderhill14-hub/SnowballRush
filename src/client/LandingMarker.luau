@@ -174,6 +174,7 @@ function LandingMarker.show(
 
 	local highest = 0 -- highest the ball has been above the spot so far
 	local current = math.huge -- the outer radius drawn last frame
+	local shownPx = math.huge -- and how wide it looked on screen, in pixels (centre to edge)
 	local left = 1 -- 1 until the final VanishTime, then down to 0 at touchdown
 	local function step()
 		local camera = workspace.CurrentCamera
@@ -189,8 +190,23 @@ function LandingMarker.show(
 			scale *= style.VanishTo + (1 - style.VanishTo) * left
 		end
 		local target = LandingMarker.normalRadius(radius, (ground - camera.CFrame.Position).Magnitude) * scale
-		-- only ever shrink: the camera-distance part of the size grows when the chase cam pulls back near landing
+		-- only ever shrink, in the world and on screen. The chase cam closes in on the spot faster than the rings
+		-- shrink, so a ring that gets smaller in studs can still grow on screen (it looked like a bounce at landing,
+		-- most on turned shots). Cap the radius so its on-screen width never goes up.
 		current = math.min(current, target)
+		local across = camera.CFrame.RightVector - normal * camera.CFrame.RightVector:Dot(normal) -- along the ground
+		if across.Magnitude > 0.01 then
+			local centre, inFront = camera:WorldToViewportPoint(ground)
+			local edge = camera:WorldToViewportPoint(ground + across.Unit * current)
+			local px = (Vector2.new(edge.X, edge.Y) - Vector2.new(centre.X, centre.Y)).Magnitude
+			if inFront and centre.Z > 0 and px > 0 then
+				if px > shownPx then
+					current *= shownPx / px
+					px = shownPx
+				end
+				shownPx = px
+			end
+		end
 		rings.place(ground, normal, current)
 		rings.setFade(1 - left)
 
